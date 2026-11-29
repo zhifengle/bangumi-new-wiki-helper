@@ -32,6 +32,14 @@ describe('core search helpers', () => {
     });
   });
 
+  test('getQueryInfo does not treat original-music credits as album composers', () => {
+    expect(
+      getQueryInfo([
+        { name: '作曲', value: '西坂恭平, 森野いずみ(原曲)' },
+      ]).creators
+    ).toEqual([{ role: '作曲', name: '西坂恭平' }]);
+  });
+
   test('filterResults does not accept an unrelated sole search result', () => {
     const result: SearchResult = {
       name: '完全无关的条目',

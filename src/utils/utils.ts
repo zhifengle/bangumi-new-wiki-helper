@@ -39,6 +39,20 @@ export function formatDate(time: string | number | Date, fmt: string = 'yyyy-MM-
   return fmt;
 }
 
+const MONTH_ABBREVIATIONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function dealPartialDate(input: string): string | undefined {
+  if (/^\d{4}$/.test(input)) {
+    return input;
+  }
+  const monthYear = input.match(/^([a-z]{3,})\.?\s+(\d{4})$/i);
+  if (!monthYear) {
+    return undefined;
+  }
+  const month = MONTH_ABBREVIATIONS.indexOf(monthYear[1].slice(0, 3).toLowerCase()) + 1;
+  return month ? `${monthYear[2]}-${String(month).padStart(2, '0')}` : undefined;
+}
+
 export function dealDate(input: string): string {
   // Regular expressions to match various date formats
   const regexPatterns = [
@@ -55,6 +69,10 @@ export function dealDate(input: string): string {
         String(match[number]).padStart(2, '0')
       );
     }
+  }
+  const partial = dealPartialDate(input.trim());
+  if (partial) {
+    return partial;
   }
   // input is not a valid date
   if (isNaN(Date.parse(input))) {

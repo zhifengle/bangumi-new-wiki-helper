@@ -126,6 +126,27 @@ describe('vgmdb artist person source', () => {
     expect(infobox).toContain('|所属公司={');
   });
 
+  test('leaves out rows that VGMdb marks as Not available', async () => {
+    const unavailable = '<span class="smallfont label"><i>Not available</i></span>';
+    const fixturePath = '../../data/vgmdb-artist.html';
+    const html = readFileSync(new URL(fixturePath, import.meta.url), 'utf8')
+      .replace('Jul 30, 1973', unavailable)
+      .replace('Hyogo Prefecture, Japan', unavailable);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const infos = await getPersonData(
+      vgmdbArtist,
+      createWikiExtractContext(
+        doc,
+        createRemoteWikiPageContext('https://vgmdb.net/artist/714')
+      )
+    );
+
+    expect(byName(infos, '生日')).toEqual([]);
+    expect(byName(infos, '出生地')).toEqual([]);
+    expect(infos.some((info) => /not available/i.test(String(info.value)))).toBe(false);
+    expect(valuesOf(infos, '纯假名')).toEqual(['おりと しんじ']);
+  });
+
   test('extracts a page without a Japanese name and with full link groups', async () => {
     const doc = loadFixture('vgmdb-artist-zun.html');
     const infos = await getPersonData(
