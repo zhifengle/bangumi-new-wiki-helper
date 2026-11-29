@@ -9,6 +9,7 @@
 // @include     /^https?:\/\/(bangumi|bgm|chii)\.(tv|in)\/.*$/
 // @match      *://*/*
 // @author      zhifengle
+// @license     MIT
 // @homepage    https://github.com/zhifengle/bangumi-new-wiki-helper
 // @version     0.4.28
 // @note        支持从 VGMdb 艺术家 / 组织页面新建现实人物，可先查重

@@ -1,0 +1,81 @@
+name: Publish Greasy Fork userscript
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-greasyfork
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm run sync:version
+      - run: pnpm run build:script
+
+      - name: Validate built userscript
+        run: |
+          file="dist/bangumi_new_wiki_helper.user.js"
+          version=$(node -p 'require("./package.json").version')
+          test -s "$file"
+          grep -q '^// ==UserScript==' "$file"
+          grep -qE "^// @version[[:space:]]+${version}$" "$file"
+          node --check "$file"
+
+      - name: Publish artifact to greasyfork branch
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          artifact="$RUNNER_TEMP/bangumi_new_wiki_helper.user.js"
+          cp dist/bangumi_new_wiki_helper.user.js "$artifact"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin greasyfork >/dev/null 2>&1; then
+            git fetch origin greasyfork:greasyfork
+            git worktree add "$RUNNER_TEMP/gf-branch" greasyfork
+          else
+            git worktree add --orphan -b greasyfork "$RUNNER_TEMP/gf-branch"
+          fi
+
+          cp "$artifact" "$RUNNER_TEMP/gf-branch/bangumi_new_wiki_helper.user.js"
+          cd "$RUNNER_TEMP/gf-branch"
+          git add bangumi_new_wiki_helper.user.js
+
+          if git diff --cached --quiet; then
+            echo "No changes to publish for v$version"
+          else
+            git commit -m "chore(greasyfork): release v$version"
+            git push origin greasyfork
+          fi
