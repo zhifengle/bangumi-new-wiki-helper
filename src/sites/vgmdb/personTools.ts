@@ -305,12 +305,19 @@ function dropDateCategory(infos: SingleInfo[]): SingleInfo[] {
   );
 }
 
+function dropUnavailable(infos: SingleInfo[]): SingleInfo[] {
+  return infos.filter(
+    (info) =>
+      !(typeof info.value === 'string' && /^not available$/i.test(info.value.trim()))
+  );
+}
+
 export const vgmdbArtistTools: PersonTools = {
   hooks: {
     async afterGetWikiData(infos: SingleInfo[], _model, root) {
       return [
         ...collectArtistInfos(resolveRoot(root)),
-        ...dropDateCategory(infos),
+        ...dropDateCategory(dropUnavailable(infos)),
       ];
     },
   },
@@ -322,7 +329,7 @@ export const vgmdbOrgTools: PersonTools = {
     async afterGetWikiData(infos: SingleInfo[], _model, root) {
       return [
         ...collectOrgInfos(resolveRoot(root)),
-        ...dropDateCategory(infos),
+        ...dropDateCategory(dropUnavailable(infos)),
       ];
     },
   },

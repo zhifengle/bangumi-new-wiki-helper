@@ -98,7 +98,9 @@ export function getQueryInfo(items: SingleInfo[]): SubjectQueryInfo {
         if (typeof value !== 'string') continue;
         for (const part of value.split(/[,，、;；/／\r\n]+/)) {
           const name = part.trim();
-          if (/[\p{L}\p{N}]/u.test(name)) creators.push({ role, name });
+          if (/[\p{L}\p{N}]/u.test(name) && !name.endsWith('(原曲)')) {
+            creators.push({ role, name });
+          }
         }
       }
     }
