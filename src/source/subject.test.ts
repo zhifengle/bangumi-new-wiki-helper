@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
-import { setExportButtonsVisible } from '../sites/core/controls';
+import {
+  clearFloatingControlDock,
+  setExportButtonsVisible,
+  setPreferFloatingControls,
+} from '../sites/core/controls';
 import { vi } from 'vitest';
+import { SubjectSourceDefinition, SubjectTypeId } from '../interface/wiki';
 import { dmmSubject } from '../sites/dmm/subject';
 import { createWikiExtractContext } from '../sites/core/context';
 import { getWikiData } from '../sites/core/extract';
-import { initSourceSubject } from './subject';
+import { clearDebugSources } from './export';
+import { clearSubjectMounts, initSourceSubject } from './subject';
 import { SourceRuntimeAdapter } from './runtime';
 
 async function flushAsyncEvents() {
@@ -271,5 +277,58 @@ describe('DMM subject page', () => {
     );
     expect(runtime.hydrateSubjectCover).toHaveBeenCalledTimes(1);
     expect(runtime.submitSubjectCreation).not.toHaveBeenCalled();
+  });
+});
+
+describe('floating subject dock', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    clearSubjectMounts();
+    clearFloatingControlDock();
+    clearDebugSources();
+    setPreferFloatingControls(false);
+    document.body.innerHTML = '';
+  });
+
+  test('auto-enables on #__nuxt, survives re-renders, and toggles visibility on SPA navigation', async () => {
+    vi.useFakeTimers();
+    const model: SubjectSourceDefinition = {
+      key: 'steam_game',
+      description: 'floating test',
+      host: [],
+      type: SubjectTypeId.game,
+      pageSelectors: { selector: '#page' },
+      controlSelector: { selector: '#title' },
+      itemList: [{ name: 'title', selector: { selector: '#title' }, category: 'subject_title' }],
+    };
+    const runtime: SourceRuntimeAdapter = {
+      fetchHtml: vi.fn().mockResolvedValue(''),
+      submitSubjectCreation: vi.fn().mockResolvedValue(undefined),
+      submitCharacterCreation: vi.fn().mockResolvedValue(undefined),
+      submitPersonCreation: vi.fn().mockResolvedValue(undefined),
+    };
+    document.body.innerHTML = '<div id="__nuxt"><div id="page"><h1 id="title">Title</h1></div></div>';
+
+    await initSourceSubject(model, runtime);
+
+    const host = document.querySelector<HTMLElement>('.e-bnwh-floating-host')!;
+    expect(host.parentElement).toBe(document.body);
+    expect(document.getElementById('__nuxt')!.contains(host)).toBe(false);
+    expect(host.hidden).toBe(false);
+
+    // Full #__nuxt re-render does not remove dock
+    const nuxtRoot = document.getElementById('__nuxt')!;
+    nuxtRoot.innerHTML = '<div id="page"><h1 id="title">Updated</h1></div>';
+    expect(host.isConnected).toBe(true);
+    expect(host.hidden).toBe(false);
+
+    // Leaving and returning to target page hides and shows dock
+    nuxtRoot.innerHTML = '<div id="other">List</div>';
+    await vi.advanceTimersByTimeAsync(200);
+    expect(host.hidden).toBe(true);
+
+    nuxtRoot.innerHTML = '<div id="page"><h1 id="title">Back</h1></div>';
+    await vi.advanceTimersByTimeAsync(200);
+    expect(host.hidden).toBe(false);
   });
 });

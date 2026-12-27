@@ -13,6 +13,7 @@ import {
   FALLBACK_TO_WEB_SEARCH,
   USE_LEGACY_JSON_SEARCH,
   SHOW_EXPORT_BUTTONS,
+  USE_FLOATING_CONTROLS,
 } from './constants';
 
 const BANGUMI_DOMAINS = ['bgm.tv', 'bangumi.tv', 'chii.in'] as const;
@@ -54,6 +55,8 @@ export function showSettingsDialog(focusToken = false) {
   const fallbackToWebSearch =
     GM_getValue<boolean>(FALLBACK_TO_WEB_SEARCH) || false;
   const showExportButtons = GM_getValue<boolean>(SHOW_EXPORT_BUTTONS) === true;
+  const useFloatingControls =
+    GM_getValue<boolean>(USE_FLOATING_CONTROLS) === true;
   const hasAccessToken = Boolean(GM_getValue<string>(BGM_ACCESS_TOKEN));
   const editTokenHere = canEditToken();
   const tokenSettingsHost = BANGUMI_DOMAINS.find((domain) => domain === currentDomain) ?? 'bgm.tv';
@@ -345,6 +348,13 @@ export function showSettingsDialog(focusToken = false) {
         </span>
         <input class="e-bnwh-config-switch" type="checkbox" id="e-bnwh-show-export"${showExportButtons ? ' checked' : ''}>
       </label>
+      <label class="e-bnwh-config-row" for="e-bnwh-floating-controls">
+        <span class="e-bnwh-config-row-text">
+          <span class="e-bnwh-config-row-title">全站使用右下角悬浮操作条</span>
+          <span class="e-bnwh-config-row-desc">开启后所有来源页在右下角显示可收起操作条，刷新页面后生效</span>
+        </span>
+        <input class="e-bnwh-config-switch" type="checkbox" id="e-bnwh-floating-controls"${useFloatingControls ? ' checked' : ''}>
+      </label>
     </div>
     <div class="e-bnwh-config-footer">
       <p class="e-bnwh-config-status e-bnwh-config-general-status" role="status"></p>
@@ -405,6 +415,13 @@ export function showSettingsDialog(focusToken = false) {
       GM_setValue(SHOW_EXPORT_BUTTONS, checked);
       setExportButtonsVisible(checked);
       setStatus(`数据调试按钮已${checked ? '显示' : '隐藏'}。`);
+    });
+  $dialog
+    .querySelector<HTMLInputElement>('#e-bnwh-floating-controls')!
+    .addEventListener('change', (event) => {
+      const checked = (event.currentTarget as HTMLInputElement).checked;
+      GM_setValue(USE_FLOATING_CONTROLS, checked);
+      setStatus(`全站右下角悬浮操作条已${checked ? '开启' : '关闭'}，刷新页面后生效。`);
     });
 
   const refreshTokenState = () => {

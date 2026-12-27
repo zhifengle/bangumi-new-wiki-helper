@@ -7,6 +7,7 @@ import {
   FloatingControlDock,
   insertControlBtn,
   mountFloatingControlDock,
+  shouldUseFloatingControls,
 } from '../sites/core/controls';
 import { getWikiData } from '../sites/core/extract';
 import { getQueryInfo } from '../sites/core/search';
@@ -81,9 +82,7 @@ export async function initSourceSubject(
   };
   registerPageDebugFallback(debugSource, siteConfig);
 
-  const useFloating =
-    siteConfig.controlMount === 'floating' ||
-    Boolean(document.getElementById('__nuxt'));
+  const useFloating = shouldUseFloatingControls(siteConfig.controlMount);
 
   if (!useFloating) {
     const $page = findElement(siteConfig.pageSelectors);

@@ -9,6 +9,8 @@ import {
   appendExportBtn,
   ControlButtonLabels,
   insertControlBtn,
+  mountFloatingControlDock,
+  shouldUseFloatingControls,
 } from '../sites/core/controls';
 import { getPersonData } from '../sites/core/extract';
 import type { ReportSelectorCheck } from '../sites/core/selector';
@@ -81,10 +83,20 @@ async function collectPersonData(
   return { infos };
 }
 
+const activePersonMounts = new Map<string, () => void>();
+
+export function clearPersonMounts() {
+  activePersonMounts.forEach((cleanup) => cleanup());
+  activePersonMounts.clear();
+}
+
 export async function initSourcePerson(
   model: PersonSourceDefinition,
   runtime: SourceRuntimeAdapter
 ) {
+  activePersonMounts.get(model.key)?.();
+  activePersonMounts.delete(model.key);
+
   const debugSource: DebugSource = {
     id: `person:${model.key}`,
     label: `人物 · ${model.description}`,
@@ -103,20 +115,29 @@ export async function initSourcePerson(
   if (!$control) return;
   const canCreate = await getPersonHooks(model, 'beforeCreate')();
   if (!canCreate) return;
+  const handleCreate = async (_e: MouseEvent, shouldCheckDup?: boolean) => {
+    const personData = await collectPersonData(model, runtime);
+    await runtime.submitPersonCreation({
+      siteConfig: model,
+      personData,
+      queryInfo: { name: getPersonName(personData.infos) },
+      shouldCheckDup: !!shouldCheckDup,
+    });
+  };
+  if (shouldUseFloatingControls()) {
+    console.info(model.description, ' person content script init (floating)');
+    const dock = mountFloatingControlDock({
+      siteKey: model.key,
+      labels: PERSON_BUTTON_LABELS,
+      onCreate: handleCreate,
+      onExport: () => openDebugSource(debugSource),
+    });
+    registerDebugSource(debugSource);
+    activePersonMounts.set(model.key, () => dock.destroy());
+    return;
+  }
   console.info(model.description, ' person content script init');
-  const $controls = insertControlBtn(
-    $control,
-    async (_e, shouldCheckDup) => {
-      const personData = await collectPersonData(model, runtime);
-      await runtime.submitPersonCreation({
-        siteConfig: model,
-        personData,
-        queryInfo: { name: getPersonName(personData.infos) },
-        shouldCheckDup: !!shouldCheckDup,
-      });
-    },
-    PERSON_BUTTON_LABELS
-  );
+  const $controls = insertControlBtn($control, handleCreate, PERSON_BUTTON_LABELS);
   if (!$controls) return;
   registerDebugSource(debugSource);
   appendExportBtn($controls, () => openDebugSource(debugSource));

@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { setExportButtonsVisible } from '../sites/core/controls';
+import {
+  clearFloatingControlDock,
+  setExportButtonsVisible,
+  setPreferFloatingControls,
+} from '../sites/core/controls';
 import { vi } from 'vitest';
 import { dmmSubject } from '../sites/dmm/subject';
 import { getchuSubject } from '../sites/getchu/subject';
-import { initSourceCharacter } from './character';
+import { clearCharacterMounts, initSourceCharacter } from './character';
+import { clearSubjectMounts, initSourceSubject } from './subject';
 import { SourceRuntimeAdapter } from './runtime';
 
 async function flushAsyncEvents() {
@@ -121,6 +126,14 @@ describe('initSourceCharacter', () => {
       </div>
     `;
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    clearSubjectMounts();
+    clearCharacterMounts();
+    clearFloatingControlDock();
+    setPreferFloatingControls(false);
+    vi.restoreAllMocks();
   });
 
   test('uses inline controls for getchu characters and submits parsed data', async () => {
@@ -289,5 +302,82 @@ describe('initSourceCharacter', () => {
       ])
     );
     expect(runtime.submitCharacterCreation).not.toHaveBeenCalled();
+  });
+
+  test('uses shared floating dock on getchu when enabled and scrolls to selected character', async () => {
+    setPreferFloatingControls(true);
+    setExportButtonsVisible(true);
+    const titleEl = document.createElement('h1');
+    titleEl.id = 'soft-title';
+    titleEl.textContent = 'Demo Game';
+    document.body.prepend(titleEl);
+
+    const scrollSpy = vi.fn();
+    for (const tr of Array.from(document.querySelectorAll('tr'))) {
+      Object.defineProperty(tr, 'scrollIntoView', {
+        configurable: true,
+        value: scrollSpy,
+      });
+    }
+
+    const runtime = createRuntime();
+    await initSourceSubject(getchuSubject, runtime);
+    await initSourceCharacter(getchuSubject, runtime);
+
+    // No inline character buttons injected into the page table
+    expect(document.querySelectorAll('.e-wiki-new-character')).toHaveLength(0);
+    // Single floating dock shared by subject + character
+    const hosts = document.querySelectorAll<HTMLElement>('.e-bnwh-floating-host');
+    expect(hosts).toHaveLength(1);
+    const shadow = hosts[0].shadowRoot!;
+    expect(shadow.querySelectorAll('.e-bnwh-dock-actions .e-wiki-new-subject')).toHaveLength(3);
+
+    const select = shadow.querySelector<HTMLSelectElement>('.e-bnwh-dock-select')!;
+    expect(Array.from(select.options, (o) => o.textContent)).toEqual([
+      '新角色',
+      '旧角色',
+    ]);
+    // Does not auto-scroll on initial load
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    select.value = '1';
+    select.dispatchEvent(new Event('change'));
+    const rows = document.querySelectorAll('tr');
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy.mock.instances[0]).toBe(rows[1]);
+    expect(scrollSpy).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'center',
+    });
+
+    shadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-locate')!.click();
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+
+    shadow
+      .querySelector<HTMLButtonElement>('.e-bnwh-dock-row-character .e-wiki-new-character')!
+      .click();
+    await flushAsyncEvents();
+    expect(runtime.submitCharacterCreation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        siteConfig: getchuSubject,
+        charaData: expect.objectContaining({
+          infos: expect.arrayContaining([
+            expect.objectContaining({ name: '姓名', value: '旧角色' }),
+          ]),
+        }),
+      })
+    );
+
+    shadow
+      .querySelector<HTMLButtonElement>('.e-bnwh-dock-row-character .e-wiki-export-json')!
+      .click();
+    await flushAsyncEvents();
+    const exported = readExportedJson();
+    expect(exported.kind).toBe('character');
+    expect(exported.data.infos).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: '姓名', value: '旧角色' }),
+      ])
+    );
   });
 });

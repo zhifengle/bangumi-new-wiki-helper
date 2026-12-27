@@ -53,6 +53,9 @@ function renderPopupDom() {
           <input name="showExportButtons" type="checkbox" />
         </li>
         <li>
+          <input name="useFloatingControls" type="checkbox" />
+        </li>
+        <li>
           <input name="subjectId" type="number" />
         </li>
         <li>
@@ -96,6 +99,9 @@ describe('popupApp', () => {
       document.querySelector<HTMLInputElement>('input[name=showExportButtons]')?.checked
     ).toBe(false);
     expect(
+      document.querySelector<HTMLInputElement>('input[name=useFloatingControls]')?.checked
+    ).toBe(false);
+    expect(
       document.querySelector<HTMLInputElement>('input[name=subjectId]')?.value
     ).toBe('321');
   });
@@ -133,6 +139,7 @@ describe('popupApp', () => {
         fallbackToPersonWorks: false,
         fallbackToWebSearch: false,
         showExportButtons: false,
+        useFloatingControls: false,
         subjectId: 0,
       },
     });
@@ -146,6 +153,7 @@ describe('popupApp', () => {
         fallbackToPersonWorks: false,
         fallbackToWebSearch: false,
         showExportButtons: false,
+        useFloatingControls: false,
         subjectId: 0,
       },
     });
@@ -157,6 +165,15 @@ describe('popupApp', () => {
     await flushStorage();
     expect(browserMock.storage.local.set).toHaveBeenLastCalledWith({
       config: expect.objectContaining({ showExportButtons: true }),
+    });
+
+    const floatingToggle = document.querySelector<HTMLInputElement>(
+      'input[name=useFloatingControls]'
+    )!;
+    floatingToggle.click();
+    await flushStorage();
+    expect(browserMock.storage.local.set).toHaveBeenLastCalledWith({
+      config: expect.objectContaining({ useFloatingControls: true }),
     });
   });
 

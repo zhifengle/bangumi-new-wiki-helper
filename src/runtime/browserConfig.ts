@@ -10,6 +10,7 @@ export type BrowserConfig = {
   fallbackToPersonWorks: boolean;
   fallbackToWebSearch: boolean;
   showExportButtons: boolean;
+  useFloatingControls: boolean;
   subjectId: string | number;
 };
 
@@ -36,6 +37,7 @@ export const DEFAULT_BROWSER_CONFIG: BrowserConfig = {
   fallbackToPersonWorks: false,
   fallbackToWebSearch: false,
   showExportButtons: false,
+  useFloatingControls: false,
   subjectId: 0,
 };
 

@@ -4,8 +4,14 @@ import { findModelByHost, findPersonModels } from './sites';
 import { initChara } from './user-script/character';
 import { initPerson } from './user-script/person';
 import { openLinkedTokenSettings, showSettingsDialog } from './user-script/settingsDialog';
-import { SHOW_EXPORT_BUTTONS } from './user-script/constants';
-import { setExportButtonsVisible } from './sites/core/controls';
+import {
+  SHOW_EXPORT_BUTTONS,
+  USE_FLOATING_CONTROLS,
+} from './user-script/constants';
+import {
+  setExportButtonsVisible,
+  setPreferFloatingControls,
+} from './sites/core/controls';
 import { showCurrentPageDebugTool } from './source/export';
 
 if (GM_registerMenuCommand) {
@@ -25,6 +31,9 @@ const init = async () => {
   const modelArr = findModelByHost(host);
   const personModels = findPersonModels(host, window.location.href);
   if (modelArr.length || personModels.length) {
+    setPreferFloatingControls(
+      GM_getValue<boolean>(USE_FLOATING_CONTROLS) === true
+    );
     const syncExportButtons = () =>
       setExportButtonsVisible(GM_getValue<boolean>(SHOW_EXPORT_BUTTONS) === true);
     syncExportButtons();

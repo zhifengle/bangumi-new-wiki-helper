@@ -31,7 +31,22 @@ const FLOATING_HOST_CLASS = 'e-bnwh-floating-host';
 const FLOATING_COLLAPSED_GM_KEY = 'bnwh_floating_controls_collapsed';
 const FLOATING_COLLAPSED_STORAGE_KEY = 'bnwh:floating-controls-collapsed';
 let showExportButtons = false;
+let preferFloatingControls = false;
 const trackedExportButtons = new Set<HTMLElement>();
+
+export function setPreferFloatingControls(enabled: boolean) {
+  preferFloatingControls = enabled;
+}
+
+export function shouldUseFloatingControls(
+  controlMount?: 'inline' | 'floating'
+): boolean {
+  return (
+    preferFloatingControls ||
+    controlMount === 'floating' ||
+    Boolean(document.getElementById('__nuxt'))
+  );
+}
 
 function syncExportButton(button: HTMLElement) {
   button.hidden = !showExportButtons;
@@ -176,42 +191,82 @@ export type FloatingControlDock = {
   destroy: () => void;
 };
 
-/**
- * 在 document.body 右下角挂载脱离站点框架 DOM 的可收起悬浮操作条（Shadow DOM 隔离样式）
- */
-export function mountFloatingControlDock(options: {
+export type FloatingCharacterItem = {
+  label: string;
+};
+
+export type FloatingCharacterSectionOptions = {
   siteKey: string;
-  onCreate: SubjectControlHandler;
-  onExport?: ExportControlHandler;
-  labels?: ControlButtonLabels;
-}): FloatingControlDock {
-  const labels = options.labels ?? DEFAULT_CONTROL_LABELS;
+  items: FloatingCharacterItem[];
+  onAdd: (index: number) => Promise<void>;
+  onLocate?: (index: number) => void;
+  onExport?: (index: number) => Promise<void>;
+};
+
+export type FloatingCharacterSection = FloatingControlDock & {
+  getSelectedIndex: () => number;
+};
+
+type PrimarySlotState = {
+  key: string;
+  visible: boolean;
+  exportBtn?: HTMLElement;
+};
+
+type CharacterSlotState = {
+  key: string;
+  visible: boolean;
+  exportBtn?: HTMLElement;
+  select: HTMLSelectElement;
+};
+
+type SharedFloatingDockController = {
+  host: HTMLDivElement;
+  actionsEl: HTMLDivElement;
+  dividerEl: HTMLSpanElement;
+  characterRowEl: HTMLDivElement;
+  panel: HTMLDivElement;
+  pill: HTMLButtonElement;
+  primarySlot: PrimarySlotState | null;
+  characterSlot: CharacterSlotState | null;
+  isCollapsed: () => boolean;
+  setCollapsed: (next: boolean) => void;
+  syncLayout: () => void;
+  destroyIfEmpty: () => void;
+  destroyForce: () => void;
+};
+
+let sharedDock: SharedFloatingDockController | null = null;
+
+function ensureSharedFloatingDock(): SharedFloatingDockController {
+  if (sharedDock) {
+    if (!sharedDock.host.isConnected && document.body) {
+      document.body.appendChild(sharedDock.host);
+    }
+    return sharedDock;
+  }
+
   const host = document.createElement('div');
   host.className = FLOATING_HOST_CLASS;
-  host.dataset.bnwhSite = options.siteKey;
 
   const shadow = host.attachShadow({ mode: 'open' });
-  const exportBtnHtml = options.onExport
-    ? `<button type="button" class="e-bnwh-dock-btn e-bnwh-dock-btn-ghost e-wiki-new-subject e-wiki-export-json">${EXPORT_LABEL}</button>`
-    : '';
   const root = htmlToElement<HTMLDivElement>(`
     <div class="e-bnwh-dock" role="region" aria-label="Bangumi 条目助手">
       <div class="e-bnwh-dock-panel">
-        <span class="e-bnwh-dock-brand" title="Bangumi 条目助手">
-          <span class="e-bnwh-dock-dot" aria-hidden="true"></span>
-          <span class="e-bnwh-dock-brand-text">Wiki</span>
-        </span>
-        <div class="e-bnwh-dock-actions">
-          <button type="button" class="e-bnwh-dock-btn e-bnwh-dock-btn-primary e-wiki-new-subject">${labels.create}</button>
-          <button type="button" class="e-bnwh-dock-btn e-wiki-new-subject">${labels.createWithCheck}</button>
-          ${exportBtnHtml}
+        <div class="e-bnwh-dock-row e-bnwh-dock-row-primary">
+          <span class="e-bnwh-dock-brand" title="Bangumi 条目助手">
+            <span class="e-bnwh-dock-dot" aria-hidden="true"></span>
+            <span class="e-bnwh-dock-brand-text">Wiki</span>
+          </span>
+          <div class="e-bnwh-dock-actions"></div>
+          <span class="e-bnwh-dock-divider" aria-hidden="true"></span>
+          <button type="button" class="e-bnwh-dock-collapse" aria-label="收起条目助手" title="收起">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
-        <span class="e-bnwh-dock-divider" aria-hidden="true"></span>
-        <button type="button" class="e-bnwh-dock-collapse" aria-label="收起条目助手" title="收起">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
+        <div class="e-bnwh-dock-row e-bnwh-dock-row-character" hidden></div>
       </div>
       <button type="button" class="e-bnwh-dock-pill" aria-label="展开条目助手" title="展开 Bangumi 条目助手" aria-expanded="false">
         <span class="e-bnwh-dock-dot" aria-hidden="true"></span>
@@ -229,17 +284,14 @@ export function mountFloatingControlDock(options: {
 
   const panel = root.querySelector<HTMLDivElement>('.e-bnwh-dock-panel')!;
   const pill = root.querySelector<HTMLButtonElement>('.e-bnwh-dock-pill')!;
-  const collapseBtn = root.querySelector<HTMLButtonElement>('.e-bnwh-dock-collapse')!;
-  const actionButtons = root.querySelectorAll<HTMLButtonElement>(
-    '.e-bnwh-dock-actions .e-wiki-new-subject'
-  );
-  bindCreateButtons(actionButtons[0], actionButtons[1], options.onCreate, labels);
-
-  const exportBtn = root.querySelector<HTMLButtonElement>('.e-wiki-export-json');
-  if (exportBtn && options.onExport) {
-    registerExportButton(exportBtn);
-    bindExportButton(exportBtn, options.onExport);
-  }
+  const actionsEl = root.querySelector<HTMLDivElement>('.e-bnwh-dock-actions')!;
+  const dividerEl = root.querySelector<HTMLSpanElement>('.e-bnwh-dock-divider')!;
+  const characterRowEl = root.querySelector<HTMLDivElement>(
+    '.e-bnwh-dock-row-character'
+  )!;
+  const collapseBtn = root.querySelector<HTMLButtonElement>(
+    '.e-bnwh-dock-collapse'
+  )!;
 
   let collapsed = readFloatingCollapsedState();
   const applyCollapsed = (next: boolean) => {
@@ -258,20 +310,237 @@ export function mountFloatingControlDock(options: {
   collapseBtn.addEventListener('click', () => setCollapsed(true));
   pill.addEventListener('click', () => setCollapsed(false));
 
+  const controller: SharedFloatingDockController = {
+    host,
+    actionsEl,
+    dividerEl,
+    characterRowEl,
+    panel,
+    pill,
+    primarySlot: null,
+    characterSlot: null,
+    isCollapsed: () => collapsed,
+    setCollapsed,
+    syncLayout() {
+      const primaryVisible = Boolean(controller.primarySlot?.visible);
+      const characterVisible = Boolean(controller.characterSlot?.visible);
+      actionsEl.hidden = !primaryVisible;
+      dividerEl.hidden = !primaryVisible;
+      characterRowEl.hidden = !characterVisible;
+      host.hidden = !(primaryVisible || characterVisible);
+    },
+    destroyIfEmpty() {
+      if (!controller.primarySlot && !controller.characterSlot) {
+        controller.destroyForce();
+      } else {
+        controller.syncLayout();
+      }
+    },
+    destroyForce() {
+      if (controller.primarySlot?.exportBtn) {
+        trackedExportButtons.delete(controller.primarySlot.exportBtn);
+      }
+      if (controller.characterSlot?.exportBtn) {
+        trackedExportButtons.delete(controller.characterSlot.exportBtn);
+      }
+      controller.primarySlot = null;
+      controller.characterSlot = null;
+      host.remove();
+      if (sharedDock === controller) {
+        sharedDock = null;
+      }
+    },
+  };
+
   document.body.appendChild(host);
+  sharedDock = controller;
+  return controller;
+}
+
+export function clearFloatingControlDock() {
+  sharedDock?.destroyForce();
+}
+
+/**
+ * 在 document.body 右下角挂载脱离站点框架 DOM 的可收起悬浮操作条（页面级单例 Shadow DOM）
+ */
+export function mountFloatingControlDock(options: {
+  siteKey: string;
+  onCreate: SubjectControlHandler;
+  onExport?: ExportControlHandler;
+  labels?: ControlButtonLabels;
+}): FloatingControlDock {
+  const labels = options.labels ?? DEFAULT_CONTROL_LABELS;
+  const controller = ensureSharedFloatingDock();
+  if (controller.primarySlot?.exportBtn) {
+    trackedExportButtons.delete(controller.primarySlot.exportBtn);
+  }
+  controller.host.dataset.bnwhSite = options.siteKey;
+  controller.actionsEl.replaceChildren();
+
+  const createBtn = document.createElement('button');
+  createBtn.type = 'button';
+  createBtn.className = 'e-bnwh-dock-btn e-bnwh-dock-btn-primary e-wiki-new-subject';
+  createBtn.textContent = labels.create;
+
+  const duplicateBtn = document.createElement('button');
+  duplicateBtn.type = 'button';
+  duplicateBtn.className = 'e-bnwh-dock-btn e-wiki-new-subject';
+  duplicateBtn.textContent = labels.createWithCheck;
+
+  controller.actionsEl.append(createBtn, duplicateBtn);
+  bindCreateButtons(createBtn, duplicateBtn, options.onCreate, labels);
+
+  let exportBtn: HTMLButtonElement | undefined;
+  if (options.onExport) {
+    exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className =
+      'e-bnwh-dock-btn e-bnwh-dock-btn-ghost e-wiki-new-subject e-wiki-export-json';
+    exportBtn.textContent = EXPORT_LABEL;
+    registerExportButton(exportBtn);
+    bindExportButton(exportBtn, options.onExport);
+    controller.actionsEl.appendChild(exportBtn);
+  }
+
+  const slot: PrimarySlotState = {
+    key: options.siteKey,
+    visible: true,
+    exportBtn,
+  };
+  controller.primarySlot = slot;
+  controller.syncLayout();
 
   return {
-    host,
+    host: controller.host,
     setVisible(visible: boolean) {
-      host.hidden = !visible;
-    },
-    setCollapsed,
-    isCollapsed: () => collapsed,
-    destroy() {
-      if (exportBtn) {
-        trackedExportButtons.delete(exportBtn);
+      if (controller.primarySlot === slot) {
+        slot.visible = visible;
+        controller.syncLayout();
       }
-      host.remove();
+    },
+    setCollapsed: controller.setCollapsed,
+    isCollapsed: controller.isCollapsed,
+    destroy() {
+      if (slot.exportBtn) {
+        trackedExportButtons.delete(slot.exportBtn);
+      }
+      if (controller.primarySlot === slot) {
+        controller.primarySlot = null;
+        controller.actionsEl.replaceChildren();
+        controller.destroyIfEmpty();
+      }
+    },
+  };
+}
+
+/**
+ * 在页面级单例悬浮操作条中挂载角色选择与定位二级行
+ */
+export function mountFloatingCharacterSection(
+  options: FloatingCharacterSectionOptions
+): FloatingCharacterSection {
+  const controller = ensureSharedFloatingDock();
+  if (controller.characterSlot?.exportBtn) {
+    trackedExportButtons.delete(controller.characterSlot.exportBtn);
+  }
+  if (!controller.host.dataset.bnwhSite) {
+    controller.host.dataset.bnwhSite = options.siteKey;
+  }
+  controller.characterRowEl.replaceChildren();
+
+  const labelEl = document.createElement('span');
+  labelEl.className = 'e-bnwh-dock-section-label';
+  labelEl.textContent = '角色';
+
+  const selectEl = document.createElement('select');
+  selectEl.className = 'e-bnwh-dock-select e-bnwh-select';
+  selectEl.setAttribute('aria-label', '选择角色');
+  options.items.forEach((item, index) => {
+    const opt = document.createElement('option');
+    opt.value = String(index);
+    opt.textContent = item.label;
+    selectEl.appendChild(opt);
+  });
+
+  const getSelectedIndex = () => {
+    const parsed = Number(selectEl.value);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+  };
+
+  controller.characterRowEl.append(labelEl, selectEl);
+
+  if (options.onLocate) {
+    selectEl.addEventListener('change', () => {
+      options.onLocate!(getSelectedIndex());
+    });
+    const locateBtn = htmlToElement<HTMLButtonElement>(`
+      <button type="button" class="e-bnwh-dock-icon-btn e-bnwh-dock-locate" aria-label="定位到当前角色" title="定位到当前角色">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="8" cy="8" r="1.4" fill="currentColor"/>
+          <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    `);
+    locateBtn.addEventListener('click', () => {
+      options.onLocate!(getSelectedIndex());
+    });
+    controller.characterRowEl.appendChild(locateBtn);
+  }
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'e-bnwh-dock-btn e-bnwh-dock-btn-primary e-wiki-new-character';
+  addBtn.textContent = '添加角色';
+  addBtn.addEventListener('click', async () => {
+    await options.onAdd(getSelectedIndex());
+  });
+  controller.characterRowEl.appendChild(addBtn);
+
+  let exportBtn: HTMLButtonElement | undefined;
+  if (options.onExport) {
+    exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className =
+      'e-bnwh-dock-btn e-bnwh-dock-btn-ghost e-wiki-new-character e-wiki-export-json';
+    exportBtn.textContent = EXPORT_LABEL;
+    registerExportButton(exportBtn);
+    bindExportButton(exportBtn, async () => {
+      await options.onExport!(getSelectedIndex());
+    });
+    controller.characterRowEl.appendChild(exportBtn);
+  }
+
+  const slot: CharacterSlotState = {
+    key: options.siteKey,
+    visible: options.items.length > 0,
+    exportBtn,
+    select: selectEl,
+  };
+  controller.characterSlot = slot;
+  controller.syncLayout();
+
+  return {
+    host: controller.host,
+    getSelectedIndex,
+    setVisible(visible: boolean) {
+      if (controller.characterSlot === slot) {
+        slot.visible = visible;
+        controller.syncLayout();
+      }
+    },
+    setCollapsed: controller.setCollapsed,
+    isCollapsed: controller.isCollapsed,
+    destroy() {
+      if (slot.exportBtn) {
+        trackedExportButtons.delete(slot.exportBtn);
+      }
+      if (controller.characterSlot === slot) {
+        controller.characterSlot = null;
+        controller.characterRowEl.replaceChildren();
+        controller.destroyIfEmpty();
+      }
     },
   };
 }

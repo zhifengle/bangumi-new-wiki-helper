@@ -12,3 +12,4 @@ export const USE_LEGACY_JSON_SEARCH = SCRIPT_PREFIX + 'use_legacy_json_search';
 export const FALLBACK_TO_PERSON_WORKS = SCRIPT_PREFIX + 'fallback_to_person_works';
 export const FALLBACK_TO_WEB_SEARCH = SCRIPT_PREFIX + 'fallback_to_web_search';
 export const SHOW_EXPORT_BUTTONS = SCRIPT_PREFIX + 'show_export_buttons';
+export const USE_FLOATING_CONTROLS = SCRIPT_PREFIX + 'use_floating_controls';

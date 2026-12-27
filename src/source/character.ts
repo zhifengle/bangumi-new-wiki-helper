@@ -10,6 +10,8 @@ import {
   addCharaUI,
   appendExportBtn,
   insertControlBtnChara,
+  mountFloatingCharacterSection,
+  shouldUseFloatingControls,
 } from '../sites/core/controls';
 import { createWikiExtractContext } from '../sites/core/context';
 import { getCharaData } from '../sites/core/extract';
@@ -91,11 +93,48 @@ async function buildCharacterPayload(
   });
 }
 
+const activeCharacterMounts = new Map<string, () => void>();
+
+export function clearCharacterMounts() {
+  activeCharacterMounts.forEach((cleanup) => cleanup());
+  activeCharacterMounts.clear();
+}
+
+async function resolveCharacterName(
+  characterModel: CharacterSourceDefinition,
+  $target: Element,
+  index: number
+): Promise<string> {
+  const nameConfig = characterModel.itemList.find(
+    (item) => item.category == 'crt_name'
+  );
+  const infos = await getCharaData(
+    {
+      ...characterModel,
+      itemList: nameConfig ? [nameConfig] : [],
+    },
+    createWikiExtractContext($target)
+  );
+  const name = getStringValue(
+    infos.find((item) => item.category === 'crt_name')?.value
+  ).trim();
+  return name || `角色 ${index + 1}`;
+}
+
+function scrollToCharacterElement($target: Element) {
+  if (!$target.isConnected) return;
+  const $scrollEl = $target.closest('tr') ?? $target;
+  $scrollEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+}
+
 async function initCharacterModel(
   siteConfig: SubjectSourceDefinition,
   runtime: SourceRuntimeAdapter,
   characterModel: CharacterSourceDefinition
 ) {
+  activeCharacterMounts.get(characterModel.key)?.();
+  activeCharacterMounts.delete(characterModel.key);
+
   const presenceSelector = characterModel.presenceSelector;
   if (presenceSelector && !findElement(presenceSelector)) return;
 
@@ -111,6 +150,48 @@ async function initCharacterModel(
     $target: Element,
     reportSelectorCheck?: ReportSelectorCheck
   ) => getCharaData(characterModel, { root: $target, reportSelectorCheck });
+
+  if (shouldUseFloatingControls(siteConfig.controlMount)) {
+    const names = await Promise.all(
+      itemArr.map(($target, index) =>
+        resolveCharacterName(characterModel, $target, index)
+      )
+    );
+    let section: ReturnType<typeof mountFloatingCharacterSection>;
+    const debugSource: DebugSource = {
+      id: `character:${characterModel.key}:selected`,
+      label: `角色（当前选择）· ${characterModel.description}`,
+      collect: async (report) => {
+        const $target = itemArr[section.getSelectedIndex()];
+        if (!$target) throw new Error('没有找到当前选择的角色。');
+        return buildCharacterPayload(
+          siteConfig,
+          runtime,
+          await extractCharacter($target, report)
+        );
+      },
+    };
+    section = mountFloatingCharacterSection({
+      siteKey: siteConfig.key,
+      items: names.map((label) => ({ label })),
+      onLocate: (index) => {
+        const $target = itemArr[index];
+        if ($target) {
+          scrollToCharacterElement($target);
+        }
+      },
+      onAdd: async (index) => {
+        const $target = itemArr[index];
+        if ($target) {
+          await submitCharacter(siteConfig, runtime, await extractCharacter($target));
+        }
+      },
+      onExport: async () => openDebugSource(debugSource),
+    });
+    registerDebugSource(debugSource);
+    activeCharacterMounts.set(characterModel.key, () => section.destroy());
+    return;
+  }
 
   if ((characterModel.controlMode ?? 'select') === 'inline') {
     itemArr.forEach(($target, index) => {

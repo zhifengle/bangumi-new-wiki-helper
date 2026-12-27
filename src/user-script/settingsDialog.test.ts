@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { vi } from 'vitest';
-import { FALLBACK_TO_PERSON_WORKS, USE_LEGACY_JSON_SEARCH } from './constants';
+import {
+  FALLBACK_TO_PERSON_WORKS,
+  USE_FLOATING_CONTROLS,
+  USE_LEGACY_JSON_SEARCH,
+} from './constants';
 import { showSettingsDialog } from './settingsDialog';
 
 const globalAny = globalThis as Record<string, unknown>;
@@ -77,6 +81,20 @@ describe('showSettingsDialog', () => {
     people.click();
     expect(globalAny.GM_setValue).toHaveBeenCalledWith(USE_LEGACY_JSON_SEARCH, false);
     expect(globalAny.GM_setValue).toHaveBeenCalledWith(FALLBACK_TO_PERSON_WORKS, true);
+    shadow.querySelector<HTMLButtonElement>('.e-bnwh-config-close')!.click();
+  });
+
+  test('defaults global floating controls off and saves changes', () => {
+    showSettingsDialog();
+
+    const shadow = document.querySelector('.e-bnwh-config-host')!.shadowRoot!;
+    const floating = shadow.querySelector<HTMLInputElement>(
+      '#e-bnwh-floating-controls'
+    )!;
+    expect(floating.checked).toBe(false);
+
+    floating.click();
+    expect(globalAny.GM_setValue).toHaveBeenCalledWith(USE_FLOATING_CONTROLS, true);
     shadow.querySelector<HTMLButtonElement>('.e-bnwh-config-close')!.click();
   });
 });

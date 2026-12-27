@@ -18,7 +18,8 @@ type BooleanConfigKey =
   | 'useLegacyJsonSearch'
   | 'fallbackToPersonWorks'
   | 'fallbackToWebSearch'
-  | 'showExportButtons';
+  | 'showExportButtons'
+  | 'useFloatingControls';
 
 const popupSelectConfig: PopupSelectConfig = {
   domain: {
@@ -35,6 +36,7 @@ function isBooleanConfigKey(key: string): key is BooleanConfigKey {
     'fallbackToPersonWorks',
     'fallbackToWebSearch',
     'showExportButtons',
+    'useFloatingControls',
   ].includes(key);
 }
 

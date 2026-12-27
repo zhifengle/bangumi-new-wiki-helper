@@ -50,8 +50,9 @@ export const floatingControlsStyle = `
   }
 
   .e-bnwh-dock-panel {
-    display: inline-flex;
-    align-items: center;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 6px;
     padding: 6px 8px;
     border: 1px solid var(--accent-line);
@@ -61,6 +62,72 @@ export const floatingControlsStyle = `
     backdrop-filter: blur(10px);
     box-shadow: var(--shadow);
     color: var(--ink);
+  }
+
+  .e-bnwh-dock-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .e-bnwh-dock-row-primary .e-bnwh-dock-collapse {
+    margin-left: auto;
+  }
+
+  .e-bnwh-dock-row-character {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .e-bnwh-dock-row-primary[hidden] + .e-bnwh-dock-row-character {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .e-bnwh-dock-section-label {
+    padding: 0 2px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .e-bnwh-dock-select {
+    min-width: 100px;
+    max-width: 170px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--accent-line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  .e-bnwh-dock-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .e-bnwh-dock-icon-btn:hover {
+    border-color: var(--hover-line);
+    background: var(--accent-bg);
+    color: var(--accent-text);
   }
 
   .e-bnwh-dock-brand {
@@ -190,7 +257,7 @@ export const floatingControlsStyle = `
     transform: translateY(-1px);
   }
 
-  button:focus-visible {
+  :is(button, select):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
@@ -201,8 +268,11 @@ export const floatingControlsStyle = `
       bottom: 16px;
       max-width: calc(100vw - 24px);
     }
-    .e-bnwh-dock-panel {
+    .e-bnwh-dock-row {
       flex-wrap: wrap;
+    }
+    .e-bnwh-dock-select {
+      max-width: 135px;
     }
     .e-bnwh-dock-brand-text {
       display: none;

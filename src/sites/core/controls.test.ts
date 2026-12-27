@@ -3,10 +3,13 @@ import { vi } from 'vitest';
 import {
   addCharaUI,
   appendExportBtn,
+  clearFloatingControlDock,
   insertControlBtn,
   insertControlBtnChara,
+  mountFloatingCharacterSection,
   mountFloatingControlDock,
   setExportButtonsVisible,
+  setPreferFloatingControls,
 } from './controls';
 
 async function flushAsyncEvents() {
@@ -30,6 +33,8 @@ describe('core controls helpers', () => {
   });
 
   afterEach(() => {
+    clearFloatingControlDock();
+    setPreferFloatingControls(false);
     delete globalAny.GM_getValue;
     delete globalAny.GM_setValue;
   });
@@ -283,5 +288,59 @@ describe('core controls helpers', () => {
     } finally {
       secondDock.destroy();
     }
+  });
+
+  test('primary and character sections share one singleton dock with locate and collapse', async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const onExportSubject = vi.fn().mockResolvedValue(undefined);
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    const onLocate = vi.fn();
+    const onExportChara = vi.fn().mockResolvedValue(undefined);
+
+    const primary = mountFloatingControlDock({
+      siteKey: 'getchu_game',
+      onCreate,
+      onExport: onExportSubject,
+    });
+    const chara = mountFloatingCharacterSection({
+      siteKey: 'getchu_game',
+      items: [{ label: 'Alice' }, { label: 'Bob' }],
+      onAdd,
+      onLocate,
+      onExport: onExportChara,
+    });
+
+    expect(document.querySelectorAll('.e-bnwh-floating-host')).toHaveLength(1);
+    expect(chara.host).toBe(primary.host);
+
+    const shadow = primary.host.shadowRoot!;
+    const select = shadow.querySelector<HTMLSelectElement>('.e-bnwh-dock-select')!;
+    expect(Array.from(select.options, (o) => o.textContent)).toEqual(['Alice', 'Bob']);
+
+    select.value = '1';
+    select.dispatchEvent(new Event('change'));
+    expect(onLocate).toHaveBeenLastCalledWith(1);
+
+    shadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-locate')!.click();
+    expect(onLocate).toHaveBeenLastCalledWith(1);
+
+    shadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-row-character .e-wiki-new-character')!.click();
+    await flushAsyncEvents();
+    expect(onAdd).toHaveBeenCalledWith(1);
+
+    setExportButtonsVisible(true);
+    const exportButtons = shadow.querySelectorAll<HTMLButtonElement>('.e-wiki-export-json');
+    expect(exportButtons).toHaveLength(2);
+    expect(exportButtons[0].hidden).toBe(false);
+    expect(exportButtons[1].hidden).toBe(false);
+    exportButtons[1].click();
+    await flushAsyncEvents();
+    expect(onExportChara).toHaveBeenCalledWith(1);
+
+    shadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-collapse')!.click();
+    expect(primary.isCollapsed()).toBe(true);
+    expect(chara.isCollapsed()).toBe(true);
+    expect(shadow.querySelector<HTMLElement>('.e-bnwh-dock-panel')!.hidden).toBe(true);
+    expect(shadow.querySelector<HTMLElement>('.e-bnwh-dock-pill')!.hidden).toBe(false);
   });
 });

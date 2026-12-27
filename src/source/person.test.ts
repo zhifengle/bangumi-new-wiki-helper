@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { setExportButtonsVisible } from '../sites/core/controls';
+import {
+  clearFloatingControlDock,
+  setExportButtonsVisible,
+  setPreferFloatingControls,
+} from '../sites/core/controls';
 import { vi } from 'vitest';
 import { SingleInfo } from '../interface/subjectInfo';
 import { PersonSourceDefinition } from '../interface/wiki';
 import { clearDebugSources, registerDebugSource, showCurrentPageDebugTool } from './export';
-import { initSourcePerson } from './person';
+import { clearPersonMounts, initSourcePerson } from './person';
 import { SourceRuntimeAdapter } from './runtime';
 
 const { mockGetPersonHooks } = vi.hoisted(() => ({
@@ -91,6 +95,12 @@ describe('initSourcePerson', () => {
       async () => true,
       async (infos) => infos
     );
+  });
+
+  afterEach(() => {
+    clearPersonMounts();
+    clearFloatingControlDock();
+    setPreferFloatingControls(false);
   });
 
   test('inserts person buttons and submits extracted data with defaults', async () => {
@@ -328,5 +338,32 @@ describe('initSourcePerson', () => {
     await initSourcePerson(createModel(), runtime);
 
     expect(buttons()).toHaveLength(0);
+  });
+
+  test('mounts person actions in the floating dock when enabled', async () => {
+    setPreferFloatingControls(true);
+    const runtime = createRuntime();
+    const model = createModel();
+
+    await initSourcePerson(model, runtime);
+
+    expect(buttons()).toHaveLength(0);
+    const host = document.querySelector<HTMLElement>('.e-bnwh-floating-host')!;
+    expect(host).not.toBeNull();
+    const dockButtons = host.shadowRoot!.querySelectorAll<HTMLButtonElement>(
+      '.e-bnwh-dock-actions .e-wiki-new-subject'
+    );
+    expect(dockButtons[0].textContent).toBe('新建人物');
+    expect(dockButtons[1].textContent).toBe('新建人物并查重');
+
+    dockButtons[0].click();
+    await flushAsyncEvents();
+    expect(runtime.submitPersonCreation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        siteConfig: model,
+        queryInfo: { name: 'ZUN' },
+        shouldCheckDup: false,
+      })
+    );
   });
 });

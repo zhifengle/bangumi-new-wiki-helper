@@ -97,11 +97,13 @@ export const getchuTools = {
     }
     const $img = $t.closest('tr')?.querySelector('td > img');
     if ($img) {
-      charaData.push({
-        name: 'cover',
-        value: convertImgToBase64($img as HTMLImageElement),
-        category: 'crt_cover',
-      });
+      try {
+        charaData.push({
+          name: 'cover',
+          value: convertImgToBase64($img as HTMLImageElement),
+          category: 'crt_cover',
+        });
+      } catch {}
     }
 
     // 处理杂项 参考 id=1074002 id=735329 id=1080370

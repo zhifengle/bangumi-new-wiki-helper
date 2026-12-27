@@ -9,9 +9,12 @@ import { initChara } from './character';
 import { initPerson } from './person';
 import { contentRuntimeAdapter } from './runtimeAdapter';
 import type { BrowserStorageState } from '../runtime/browserConfig';
-import { setExportButtonsVisible } from '../sites/core/controls';
+import {
+  setExportButtonsVisible,
+  setPreferFloatingControls,
+} from '../sites/core/controls';
 
-const init = function () {
+const init = async function () {
   const modelArr = findModelByHost(window.location.hostname);
   const personModels = findPersonModels(window.location.hostname, window.location.href);
   if (modelArr.length || personModels.length) {
@@ -23,9 +26,13 @@ const init = function () {
       configChanged = true;
       applyExportConfig(config.newValue as BrowserStorageState['config']);
     });
-    void browser.storage.local.get('config').then(({ config }: BrowserStorageState) => {
+    try {
+      const { config }: BrowserStorageState = await browser.storage.local.get('config');
       if (!configChanged) applyExportConfig(config);
-    }).catch(console.error);
+      setPreferFloatingControls(config?.useFloatingControls === true);
+    } catch (error) {
+      console.error(error);
+    }
   }
   if (modelArr && modelArr.length) {
     modelArr.forEach((model) => {
@@ -39,7 +46,7 @@ const init = function () {
     }
   );
 };
-init();
+void init();
 
 browser.runtime.onMessage.addListener(
   (message: ChooseSubjectCandidateMessage | RuntimeNotifyPayload) =>
