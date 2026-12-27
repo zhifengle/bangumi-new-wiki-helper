@@ -11,7 +11,7 @@
 // @author      zhifengle
 // @license     MIT
 // @homepage    https://github.com/zhifengle/bangumi-new-wiki-helper
-// @version     0.7.4
+// @version     0.7.5
 // @note        支持从 VGMdb 艺术家 / 组织页面新建现实人物，可先查重
 // @note        0.4.27 支持音乐条目曲目列表
 // @note        0.3.0 使用 typescript 重构，浏览器扩展和脚本使用公共代码
@@ -54,13 +54,25 @@
           {
               selector: '#pankuz > ol > li:nth-child(1) > a[href*="adultcomic.dbsearch.net"]',
           },
+          {
+              selector: 'nav.breadcrumb ol > li:first-child > a[href*="adultcomic.dbsearch.net"]',
+          },
+          {
+              selector: 'section#book-information',
+          },
       ],
       controlSelector: [
           {
               selector: '#h2-icon-bk',
           },
           {
-              selector: 'h2-icon-wk',
+              selector: '#h2-icon-wk',
+          },
+          {
+              selector: 'article > h1.book-title',
+          },
+          {
+              selector: 'h1.book-title',
           },
       ],
       itemList: [],
@@ -69,6 +81,11 @@
       {
           selector: '#info-table > div.info-box > dl',
           subSelector: 'dt',
+          sibling: true,
+      },
+      {
+          selector: '#book-information .book-info table',
+          subSelector: 'th',
           sibling: true,
       },
   ];
@@ -80,9 +97,17 @@
   });
   adultComicSubject.itemList.push({
       name: '名称',
-      selector: {
-          selector: '#h2-icon-bk',
-      },
+      selector: [
+          {
+              selector: '#h2-icon-bk',
+          },
+          {
+              selector: 'article > h1.book-title',
+          },
+          {
+              selector: 'h1.book-title',
+          },
+      ],
       category: 'subject_title',
   }, 
   // 图片使用的懒加载. 在 hook 里面读取 data-src
@@ -94,6 +119,12 @@
           },
           {
               selector: '#info-table > .img-box > img',
+          },
+          {
+              selector: '#book-information picture.book-image > img',
+          },
+          {
+              selector: '#book-information .book-image img',
           },
       ],
       category: 'cover',
@@ -122,12 +153,15 @@
           {
               selector: '#info-table > div.info-box .author-list > li',
           },
-          ...genSelectors('漫画家'),
+          {
+              selector: '#book-information .book-info .author-icn li',
+          },
+          ...genSelectors(['漫画家', '著者']),
       ],
       category: 'creator',
   }, {
       name: '价格',
-      selector: genSelectors('本体価格'),
+      selector: genSelectors(['本体価格', '価格']),
   }, {
       name: '内容简介',
       selector: [
@@ -137,43 +171,226 @@
               sibling: true,
               keyWord: ['内容紹介'],
           },
+          {
+              selector: 'article',
+              subSelector: 'section > h2',
+              sibling: true,
+              keyWord: ['内容紹介'],
+          },
       ],
       category: 'subject_summary',
   });
 
+  // support GM_XMLHttpRequest
+  function getGMRequest() {
+      return globalThis.GM_xmlhttpRequest;
+  }
+  function isSuccessfulHttpStatus(status) {
+      return status >= 200 && status < 300;
+  }
+  class HttpStatusError extends Error {
+      status;
+      constructor(status, url) {
+          super(`Request failed with status ${status}: ${url}`);
+          this.status = status;
+      }
+  }
+  function resolveRequestBody(method, body, data) {
+      if (method === 'POST') {
+          return data ?? body ?? null;
+      }
+      return body ?? null;
+  }
+  function fetchInfo(url, type, opts = {}, TIMEOUT = 10 * 1000) {
+      const method = opts?.method?.toUpperCase() || 'GET';
+      const gmRequest = getGMRequest();
+      if (gmRequest) {
+          const { decode, method: _method, body, data, ...restOpts } = opts;
+          const requestBody = resolveRequestBody(method, body, data);
+          const responseType = decode ? 'arraybuffer' : type;
+          return new Promise((resolve, reject) => {
+              gmRequest({
+                  method,
+                  timeout: TIMEOUT,
+                  url,
+                  responseType,
+                  ...(requestBody ? { data: requestBody } : {}),
+                  onload(res) {
+                      if (!isSuccessfulHttpStatus(res.status)) {
+                          reject(new HttpStatusError(res.status, url));
+                          return;
+                      }
+                      if (decode && responseType === 'arraybuffer') {
+                          const decoder = new TextDecoder(decode);
+                          resolve(decoder.decode(res.response));
+                      }
+                      else {
+                          resolve(res.response);
+                      }
+                  },
+                  onerror: reject,
+                  ontimeout: () => reject(new Error('fetch timeout')),
+                  ...restOpts,
+              });
+          });
+      }
+      const { decode, method: _method, body, data, ...restOpts } = opts;
+      const requestBody = resolveRequestBody(method, body, data);
+      return internalFetch(fetch(url, {
+          ...restOpts,
+          method,
+          body: requestBody,
+      }), TIMEOUT)
+          .then(async (response) => {
+          if (!isSuccessfulHttpStatus(response.status)) {
+              throw new HttpStatusError(response.status, url);
+          }
+          if (decode) {
+              const buffer = await response.arrayBuffer();
+              const decoder = new TextDecoder(decode);
+              return decoder.decode(buffer);
+          }
+          switch (type) {
+              case 'text':
+                  return response.text();
+              case 'json':
+                  return response.json();
+              case 'blob':
+                  return response.blob();
+              case 'arraybuffer':
+                  return response.arrayBuffer();
+          }
+          throw new Error(`Unsupported response type: ${type}`);
+      })
+          .catch((err) => {
+          console.log('fetch err: ', err);
+          throw err;
+      });
+  }
+  function fetchBinary(url, opts = {}) {
+      return fetchInfo(url, 'blob', opts);
+  }
+  function fetchText(url, opts = {}, TIMEOUT = 10 * 1000) {
+      return fetchInfo(url, 'text', opts, TIMEOUT);
+  }
+  function fetchJson(url, opts = {}) {
+      return fetchInfo(url, 'json', opts);
+  }
+  function internalFetch(fetchPromise, TIMEOUT) {
+      return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+              reject(new Error('fetch timeout'));
+          }, TIMEOUT);
+          fetchPromise.then((response) => {
+              clearTimeout(timer);
+              resolve(response);
+          }, (error) => {
+              clearTimeout(timer);
+              reject(error);
+          });
+      });
+  }
+
+  function canvasToBlob(canvas) {
+      return new Promise((resolve, reject) => {
+          canvas.toBlob((blob) => {
+              if (blob) {
+                  resolve(blob);
+              }
+              else {
+                  reject(new Error('failed to encode canvas image'));
+              }
+          }, 'image/png');
+      });
+  }
+  function getImageDataByURL(url, opts = {}) {
+      if (!url) {
+          return Promise.reject(new Error('invalid img url'));
+      }
+      return new Promise(async (resolve, reject) => {
+          try {
+              const blob = await fetchBinary(url, opts);
+              if (blob.type && !blob.type.toLowerCase().startsWith('image/')) {
+                  throw new Error(`unexpected image response type: ${blob.type}`);
+              }
+              const reader = new FileReader();
+              reader.onloadend = function () {
+                  if (typeof reader.result === 'string') {
+                      resolve(reader.result);
+                      return;
+                  }
+                  reject(new Error('failed to convert blob to data url'));
+              };
+              reader.readAsDataURL(blob);
+              reader.onerror = () => {
+                  reject(reader.error ?? new Error('failed to read image blob'));
+              };
+          }
+          catch (e) {
+              reject(e);
+          }
+      });
+  }
+  /**
+   * convert to img Element to base64 string
+   * @param $img
+   */
+  function convertImgToBase64($img) {
+      const canvas = document.createElement('canvas');
+      canvas.width = $img.width;
+      canvas.height = $img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+          throw new Error('canvas 2d context is unavailable');
+      }
+      ctx.drawImage($img, 0, 0, $img.width, $img.height);
+      const dataURL = canvas.toDataURL('image/png');
+      return dataURL;
+  }
+
+  function queryAuthorItems(queryRoot) {
+      const legacyItems = Array.from(queryRoot.querySelectorAll('#info-table > div.info-box .author-list > li'));
+      if (legacyItems.length) {
+          return legacyItems;
+      }
+      return Array.from(queryRoot.querySelectorAll('#book-information .book-info .author-icn li'));
+  }
   const adultComicTools = {
       hooks: {
-          async afterGetWikiData(infos) {
+          async afterGetWikiData(infos, _model, root) {
+              const queryRoot = root && 'querySelectorAll' in root ? root : document;
               const res = [];
               for (const info of infos) {
-                  let newInfo = { ...info };
+                  const newInfo = { ...info };
                   if (info.name === '作者') {
-                      const lists = document.querySelectorAll('#info-table > div.info-box .author-list > li');
-                      if (lists && lists.length > 1) {
-                          newInfo.value = Array.from(lists)
-                              .map((node) => node.textContent.trim())
+                      const lists = queryAuthorItems(queryRoot);
+                      if (lists.length > 1) {
+                          newInfo.value = lists
+                              .map((node) => node.textContent?.trim() || '')
+                              .filter(Boolean)
                               .join(', ');
                       }
                   }
-                  if (newInfo) {
+                  res.push(newInfo);
+              }
+              if (!res.some((obj) => obj.name === 'cover')) {
+                  const url = queryRoot.querySelector('meta[property="og:image"]')?.content;
+                  if (url) {
+                      let dataUrl = url;
+                      try {
+                          dataUrl = await getImageDataByURL(url);
+                      }
+                      catch { }
                       res.push({
-                          ...newInfo,
+                          category: 'cover',
+                          name: 'cover',
+                          value: {
+                              url,
+                              dataUrl,
+                          },
                       });
                   }
               }
-              // getCover 判断 data-src。这里就禁用了
-              // const $img = document.querySelector('#sample-image > figure > img');
-              // if ($img) {
-              //   const info: SingleInfo = {
-              //     category: 'cover',
-              //     name: 'cover',
-              //     value: {
-              //       url: $img.getAttribute('data-src'),
-              //       dataUrl: $img.getAttribute('data-src'),
-              //     },
-              //   };
-              //   res.push(info);
-              // }
               return res;
           },
       },
@@ -453,173 +670,6 @@
           return value;
       }
       return undefined;
-  }
-
-  // support GM_XMLHttpRequest
-  function getGMRequest() {
-      return globalThis.GM_xmlhttpRequest;
-  }
-  function isSuccessfulHttpStatus(status) {
-      return status >= 200 && status < 300;
-  }
-  class HttpStatusError extends Error {
-      status;
-      constructor(status, url) {
-          super(`Request failed with status ${status}: ${url}`);
-          this.status = status;
-      }
-  }
-  function resolveRequestBody(method, body, data) {
-      if (method === 'POST') {
-          return data ?? body ?? null;
-      }
-      return body ?? null;
-  }
-  function fetchInfo(url, type, opts = {}, TIMEOUT = 10 * 1000) {
-      const method = opts?.method?.toUpperCase() || 'GET';
-      const gmRequest = getGMRequest();
-      if (gmRequest) {
-          const { decode, method: _method, body, data, ...restOpts } = opts;
-          const requestBody = resolveRequestBody(method, body, data);
-          const responseType = decode ? 'arraybuffer' : type;
-          return new Promise((resolve, reject) => {
-              gmRequest({
-                  method,
-                  timeout: TIMEOUT,
-                  url,
-                  responseType,
-                  ...(requestBody ? { data: requestBody } : {}),
-                  onload(res) {
-                      if (!isSuccessfulHttpStatus(res.status)) {
-                          reject(new HttpStatusError(res.status, url));
-                          return;
-                      }
-                      if (decode && responseType === 'arraybuffer') {
-                          const decoder = new TextDecoder(decode);
-                          resolve(decoder.decode(res.response));
-                      }
-                      else {
-                          resolve(res.response);
-                      }
-                  },
-                  onerror: reject,
-                  ontimeout: () => reject(new Error('fetch timeout')),
-                  ...restOpts,
-              });
-          });
-      }
-      const { decode, method: _method, body, data, ...restOpts } = opts;
-      const requestBody = resolveRequestBody(method, body, data);
-      return internalFetch(fetch(url, {
-          ...restOpts,
-          method,
-          body: requestBody,
-      }), TIMEOUT)
-          .then(async (response) => {
-          if (!isSuccessfulHttpStatus(response.status)) {
-              throw new HttpStatusError(response.status, url);
-          }
-          if (decode) {
-              const buffer = await response.arrayBuffer();
-              const decoder = new TextDecoder(decode);
-              return decoder.decode(buffer);
-          }
-          switch (type) {
-              case 'text':
-                  return response.text();
-              case 'json':
-                  return response.json();
-              case 'blob':
-                  return response.blob();
-              case 'arraybuffer':
-                  return response.arrayBuffer();
-          }
-          throw new Error(`Unsupported response type: ${type}`);
-      })
-          .catch((err) => {
-          console.log('fetch err: ', err);
-          throw err;
-      });
-  }
-  function fetchBinary(url, opts = {}) {
-      return fetchInfo(url, 'blob', opts);
-  }
-  function fetchText(url, opts = {}, TIMEOUT = 10 * 1000) {
-      return fetchInfo(url, 'text', opts, TIMEOUT);
-  }
-  function fetchJson(url, opts = {}) {
-      return fetchInfo(url, 'json', opts);
-  }
-  function internalFetch(fetchPromise, TIMEOUT) {
-      return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
-              reject(new Error('fetch timeout'));
-          }, TIMEOUT);
-          fetchPromise.then((response) => {
-              clearTimeout(timer);
-              resolve(response);
-          }, (error) => {
-              clearTimeout(timer);
-              reject(error);
-          });
-      });
-  }
-
-  function canvasToBlob(canvas) {
-      return new Promise((resolve, reject) => {
-          canvas.toBlob((blob) => {
-              if (blob) {
-                  resolve(blob);
-              }
-              else {
-                  reject(new Error('failed to encode canvas image'));
-              }
-          }, 'image/png');
-      });
-  }
-  function getImageDataByURL(url, opts = {}) {
-      if (!url) {
-          return Promise.reject(new Error('invalid img url'));
-      }
-      return new Promise(async (resolve, reject) => {
-          try {
-              const blob = await fetchBinary(url, opts);
-              if (blob.type && !blob.type.toLowerCase().startsWith('image/')) {
-                  throw new Error(`unexpected image response type: ${blob.type}`);
-              }
-              const reader = new FileReader();
-              reader.onloadend = function () {
-                  if (typeof reader.result === 'string') {
-                      resolve(reader.result);
-                      return;
-                  }
-                  reject(new Error('failed to convert blob to data url'));
-              };
-              reader.readAsDataURL(blob);
-              reader.onerror = () => {
-                  reject(reader.error ?? new Error('failed to read image blob'));
-              };
-          }
-          catch (e) {
-              reject(e);
-          }
-      });
-  }
-  /**
-   * convert to img Element to base64 string
-   * @param $img
-   */
-  function convertImgToBase64($img) {
-      const canvas = document.createElement('canvas');
-      canvas.width = $img.width;
-      canvas.height = $img.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-          throw new Error('canvas 2d context is unavailable');
-      }
-      ctx.drawImage($img, 0, 0, $img.width, $img.height);
-      const dataURL = canvas.toDataURL('image/png');
-      return dataURL;
   }
 
   const amazonCoverSelectors = [
@@ -1220,6 +1270,25 @@
       category: 'crt_cover',
   });
 
+  const modernDoujinFloorSelector = [
+      '.nav-floor-item.is-active a[href*="/maniax/"]',
+      '.nav-floor-item.is-active a[href*="/home/"]',
+      '.nav-floor-item.is-active a[href*="/girls/"]',
+      '.nav-floor-item.is-active a[href*="/bl/"]',
+      '.nav-floor-item.is-active a[href*="/garumani/"]',
+  ].join(', ');
+  const modernCommercialFloorSelector = [
+      '.nav-floor-item.is-active a[href*="/pro/"]',
+      '.nav-floor-item.is-active a[href*="/soft/"]',
+      '.nav-floor-item.is-active a[href*="/girls-pro/"]',
+  ].join(', ');
+  const dlsiteCreatorFieldKeywords = {
+      作者: ['作者'],
+      原画: ['イラスト', '插画'],
+      剧本: ['シナリオ', '剧情'],
+      声优: ['声優', '声优'],
+      音乐: ['音乐', '音楽'],
+  };
   const dlsiteSubject = {
       key: 'dlsite_game',
       description: 'dlsite游戏',
@@ -1232,24 +1301,48 @@
           {
               selector: '.floorTab-item.type-com.is-active',
           },
+          {
+              selector: modernDoujinFloorSelector,
+          },
+          {
+              selector: modernCommercialFloorSelector,
+          },
       ],
       controlSelector: [
           {
               selector: '#work_name',
           },
       ],
+      controlMount: 'floating',
       itemList: [],
   };
-  const commonSelector$2 = {
+  const legacyOutlineSelector = {
       selector: '#work_outline',
       subSelector: 'th',
       sibling: true,
   };
+  const modernOutlineSelector = {
+      selector: '.c-productInfoPc__list--outline',
+      subSelector: 'dt.c-productInfo__key',
+      sibling: true,
+  };
+  function createOutlineSelector(keyWord) {
+      return [
+          {
+              keyWord,
+              ...legacyOutlineSelector,
+          },
+          {
+              keyWord,
+              ...modernOutlineSelector,
+          },
+      ];
+  }
   const arrDict$1 = [
       {
           name: '发行日期',
           key: ['販売日', '贩卖日', '販賣日'],
-          categrory: 'date',
+          category: 'date',
       },
       // {
       //   name: '游戏类型',
@@ -1257,43 +1350,45 @@
       // },
       {
           name: '作者',
-          key: ['作者'],
+          key: dlsiteCreatorFieldKeywords['作者'],
       },
       {
           name: '原画',
-          key: ['イラスト', '插画'],
+          key: dlsiteCreatorFieldKeywords['原画'],
       },
       {
           name: '剧本',
-          key: ['シナリオ', '剧情'],
+          key: dlsiteCreatorFieldKeywords['剧本'],
       },
       {
           name: '声优',
-          key: ['声優', '声优'],
+          key: dlsiteCreatorFieldKeywords['声优'],
       },
       {
           name: '音乐',
-          key: ['音乐', '音楽'],
+          key: dlsiteCreatorFieldKeywords['音乐'],
       },
   ];
   const configArr$3 = arrDict$1.map((obj) => {
       const r = {
           name: obj.name,
-          selector: {
-              keyWord: obj.key,
-              ...commonSelector$2,
-          },
+          selector: createOutlineSelector(obj.key),
       };
-      if (obj.categrory) {
-          r.category = obj.categrory;
+      if (obj.category) {
+          r.category = obj.category;
       }
       return r;
   });
   dlsiteSubject.itemList.push({
       name: '游戏名',
-      selector: {
-          selector: '#work_name',
-      },
+      selector: [
+          {
+              selector: '#work_name [data-component="work-title-text"]',
+          },
+          {
+              selector: '#work_name',
+          },
+      ],
       category: 'subject_title',
   }, {
       // name: '社团名',
@@ -1302,12 +1397,24 @@
           {
               selector: '#work_maker .maker_name a',
           },
+          {
+              selector: '.c-productInfoPc__list--maker .c-productInfo__makerName',
+          },
+          {
+              selector: '.c-productInfo__makerName',
+          },
       ],
   }, ...configArr$3, {
       name: 'cover',
       selector: [
           {
-              selector: '#work_left  div.slider_body_inner.swiper-container-horizontal > ul > li.slider_item:first-child > picture > img',
+              selector: '#work_left div.slider_body_inner.swiper-container-horizontal > ul > li.slider_item:first-child > picture > img',
+          },
+          {
+              selector: '#work_visual .key-visual-slider .keen-slider__slide:first-child picture > img',
+          },
+          {
+              selector: '#work_visual .key-visual-slider .keen-slider__slide:first-child img',
           },
       ],
       category: 'cover',
@@ -1323,6 +1430,12 @@
           {
               selector: '#intro-title + div',
           },
+          {
+              selector: '.c-productContent__text',
+          },
+          {
+              selector: '.c-productContent',
+          },
       ],
       category: 'subject_summary',
   }, {
@@ -1330,6 +1443,9 @@
       selector: [
           {
               selector: '#work_name > a',
+          },
+          {
+              selector: 'link[rel="canonical"]',
           },
       ],
       category: 'website',
@@ -1347,9 +1463,45 @@
       },
   ];
 
+  function normalizeDlsiteUrl(rawUrl) {
+      const url = rawUrl.startsWith('/') ? location.origin + rawUrl : rawUrl;
+      return url.replace(/^http:\/\/((?:www\.)?dlsite\.com\/)/i, 'https://$1');
+  }
+  function extractModernCreatorLinks(infoName, queryRoot) {
+      const keywords = dlsiteCreatorFieldKeywords[infoName];
+      if (!keywords?.length)
+          return undefined;
+      const outline = queryRoot.querySelector('.c-productInfoPc__list--outline');
+      if (!outline)
+          return undefined;
+      const keys = Array.from(outline.querySelectorAll('dt.c-productInfo__key'));
+      const targetKey = keys.find((dt) => {
+          const label = dt.textContent?.trim() || '';
+          return keywords.some((kw) => label.toLowerCase().includes(kw.toLowerCase()));
+      });
+      const valueEl = targetKey?.nextElementSibling;
+      if (!valueEl)
+          return undefined;
+      const anchors = Array.from(valueEl.querySelectorAll('a'));
+      if (anchors.length < 2)
+          return undefined;
+      const hasNonSeparatorText = Array.from(valueEl.childNodes).some((node) => {
+          if (node.nodeType !== Node.TEXT_NODE)
+              return false;
+          const text = (node.textContent || '').replace(/[\s/／,、]+/g, '');
+          return text.length > 0;
+      });
+      if (hasNonSeparatorText)
+          return undefined;
+      const names = anchors
+          .map((a) => a.textContent?.trim() || '')
+          .filter(Boolean);
+      return names.length >= 2 ? names.join(', ') : undefined;
+  }
   const dlsiteTools = {
       hooks: {
-          async afterGetWikiData(infos) {
+          async afterGetWikiData(infos, _model, root) {
+              const queryRoot = root && 'querySelector' in root ? root : document;
               const res = [];
               for (const info of infos) {
                   let val = info.value;
@@ -1357,15 +1509,19 @@
                   if (stringValue &&
                       !/http/.test(stringValue) &&
                       ['原画', '剧本', '音乐', '游戏类型', '声优', '作者'].includes(info.name)) {
-                      const v = stringValue.split('/');
-                      if (v && v.length > 1) {
-                          val = v.map((s) => s.trim()).join(', ');
+                      const modernLinks = extractModernCreatorLinks(info.name, queryRoot);
+                      if (modernLinks) {
+                          val = modernLinks;
+                      }
+                      else {
+                          const v = stringValue.split('/');
+                          if (v && v.length > 1) {
+                              val = v.map((s) => s.trim()).join(', ');
+                          }
                       }
                   }
                   if (info.name === 'website' && stringValue) {
-                      const url = stringValue.startsWith('/')
-                          ? location.origin + stringValue
-                          : stringValue;
+                      const url = normalizeDlsiteUrl(stringValue);
                       res.push({
                           ...info,
                           name: '链接',
@@ -1383,13 +1539,13 @@
                   !res.some((info) => info.name === '链接')) {
                   res.push({
                       name: '链接',
-                      value: `DLsite|${location.origin + location.pathname}`,
+                      value: `DLsite|${normalizeDlsiteUrl(location.origin + location.pathname)}`,
                       category: 'listItem',
                   });
               }
               const cover = infos.find((obj) => obj.name === 'cover');
               if (!cover) {
-                  let url = document.querySelector('meta[property="og:image"]')?.content;
+                  let url = queryRoot.querySelector('meta[property="og:image"]')?.content;
                   if (url) {
                       let dataUrl = url;
                       try {
@@ -3078,11 +3234,14 @@
           }
           const $img = $t.closest('tr')?.querySelector('td > img');
           if ($img) {
-              charaData.push({
-                  name: 'cover',
-                  value: convertImgToBase64($img),
-                  category: 'crt_cover',
-              });
+              try {
+                  charaData.push({
+                      name: 'cover',
+                      value: convertImgToBase64($img),
+                      category: 'crt_cover',
+                  });
+              }
+              catch { }
           }
           // 处理杂项 参考 id=1074002 id=735329 id=1080370
           // id=1080431
@@ -4835,13 +4994,312 @@
       return (str = '') => identity((str ?? '').trim());
   }
 
+  const platformSans = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto';
+  const simplifiedChinese = '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"';
+  const UI_FONT_STACK = `${platformSans}, ${simplifiedChinese}, system-ui, sans-serif`;
+  const JAPANESE_FONT_STACK = `${platformSans}, "Hiragino Sans", "Yu Gothic UI", Meiryo, "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif`;
+  const MONOSPACE_FONT_STACK = `"Cascadia Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", ${simplifiedChinese}, ui-monospace, monospace`;
+
+  // Kept inline in the floating dock's shadow root for both browser builds.
+  const floatingControlsStyle = `
+  :host { all: initial !important; display: contents !important; }
+  [hidden] { display: none !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+
+  .e-bnwh-dock {
+    --ink: #172235;
+    --muted: #526278;
+    --line: #dce4ee;
+    --surface: #f5f7fb;
+    --bg: rgb(255 255 255 / 95%);
+    --accent: #0b8f2a;
+    --accent-hover: #087522;
+    --accent-text: #097c24;
+    --accent-bg: #ebfaef;
+    --accent-line: #b5e4c0;
+    --hover-line: #58c973;
+    --brand-dot: #00b41e;
+    --shadow: 0 10px 28px rgb(0 120 30 / 12%), 0 2px 6px rgb(12 25 47 / 8%);
+    position: fixed;
+    right: 20px;
+    bottom: 24px;
+    z-index: 2147483000;
+    color: var(--ink);
+    color-scheme: light;
+    font: 13px/1.4 ${UI_FONT_STACK};
+    text-align: start;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .e-bnwh-dock {
+      --ink: #eef2f8;
+      --muted: #9aa7bc;
+      --line: #2c384d;
+      --surface: #1e2736;
+      --bg: rgb(22 29 41 / 94%);
+      --accent: #16a34a;
+      --accent-hover: #15803d;
+      --accent-text: #4ade80;
+      --accent-bg: rgb(22 163 74 / 18%);
+      --accent-line: rgb(74 222 128 / 32%);
+      --hover-line: rgb(74 222 128 / 58%);
+      --brand-dot: #22c55e;
+      --shadow: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 28%);
+      color-scheme: dark;
+    }
+  }
+
+  .e-bnwh-dock-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--accent-line);
+    border-radius: 12px;
+    background: var(--bg);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+  }
+
+  .e-bnwh-dock-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .e-bnwh-dock-row-primary .e-bnwh-dock-collapse {
+    margin-left: auto;
+  }
+
+  .e-bnwh-dock-row-character {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .e-bnwh-dock-row-primary[hidden] + .e-bnwh-dock-row-character {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .e-bnwh-dock-section-label {
+    padding: 0 2px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .e-bnwh-dock-select {
+    min-width: 100px;
+    max-width: 170px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--accent-line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  .e-bnwh-dock-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .e-bnwh-dock-icon-btn:hover {
+    border-color: var(--hover-line);
+    background: var(--accent-bg);
+    color: var(--accent-text);
+  }
+
+  .e-bnwh-dock-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px;
+    color: var(--accent-text);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .e-bnwh-dock-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--brand-dot);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-dot) 22%, transparent);
+  }
+
+  .e-bnwh-dock-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .e-bnwh-dock-btn {
+    min-height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--accent-line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--accent-text);
+    font: inherit;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .e-bnwh-dock-btn:hover {
+    border-color: var(--hover-line);
+    background: var(--accent-bg);
+  }
+
+  .e-bnwh-dock-btn-primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .e-bnwh-dock-btn-primary:hover {
+    border-color: var(--accent-hover);
+    background: var(--accent-hover);
+  }
+
+  .e-bnwh-dock-btn-ghost {
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+
+  .e-bnwh-dock-btn-ghost:hover {
+    border-color: var(--hover-line);
+    background: var(--accent-bg);
+    color: var(--accent-text);
+  }
+
+  .e-bnwh-dock-divider {
+    flex: none;
+    width: 1px;
+    height: 18px;
+    background: var(--line);
+  }
+
+  .e-bnwh-dock-collapse {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .e-bnwh-dock-collapse:hover {
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .e-bnwh-dock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px 0 10px;
+    border: 1px solid var(--accent-line);
+    border-radius: 999px;
+    background: var(--bg);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow);
+    color: var(--accent-text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .e-bnwh-dock-pill:hover {
+    border-color: var(--accent);
+    background: var(--accent-bg);
+    transform: translateY(-1px);
+  }
+
+  :is(button, select):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 620px) {
+    .e-bnwh-dock {
+      right: 12px;
+      bottom: 16px;
+      max-width: calc(100vw - 24px);
+    }
+    .e-bnwh-dock-row {
+      flex-wrap: wrap;
+    }
+    .e-bnwh-dock-select {
+      max-width: 135px;
+    }
+    .e-bnwh-dock-brand-text {
+      display: none;
+    }
+  }
+`;
+
   const DEFAULT_CONTROL_LABELS = {
       create: '新建',
       createWithCheck: '新建并查重',
   };
   const EXPORT_LABEL = '调试数据';
   const EXPORTING_LABEL = '提取中...';
+  const FLOATING_HOST_CLASS = 'e-bnwh-floating-host';
+  const FLOATING_COLLAPSED_GM_KEY = 'bnwh_floating_controls_collapsed';
+  const FLOATING_COLLAPSED_STORAGE_KEY = 'bnwh:floating-controls-collapsed';
   let showExportButtons = false;
+  let preferFloatingControls = false;
+  const trackedExportButtons = new Set();
+  function setPreferFloatingControls(enabled) {
+      preferFloatingControls = enabled;
+  }
+  function shouldUseFloatingControls(controlMount) {
+      return (preferFloatingControls ||
+          controlMount === 'floating' ||
+          Boolean(document.getElementById('__nuxt')));
+  }
   function syncExportButton(button) {
       button.hidden = !showExportButtons;
       if (showExportButtons)
@@ -4849,11 +5307,90 @@
       else
           button.style.setProperty('display', 'none', 'important');
   }
+  function registerExportButton(button) {
+      trackedExportButtons.add(button);
+      syncExportButton(button);
+  }
   function setExportButtonsVisible(visible) {
       showExportButtons = visible;
       document
           .querySelectorAll('.e-wiki-export-json')
           .forEach(syncExportButton);
+      trackedExportButtons.forEach((button) => {
+          if (button.isConnected) {
+              syncExportButton(button);
+          }
+          else {
+              trackedExportButtons.delete(button);
+          }
+      });
+  }
+  function readFloatingCollapsedState() {
+      try {
+          if (typeof GM_getValue === 'function') {
+              return GM_getValue(FLOATING_COLLAPSED_GM_KEY) === true;
+          }
+      }
+      catch { }
+      try {
+          return window.localStorage?.getItem(FLOATING_COLLAPSED_STORAGE_KEY) === '1';
+      }
+      catch {
+          return false;
+      }
+  }
+  function writeFloatingCollapsedState(collapsed) {
+      try {
+          if (typeof GM_setValue === 'function') {
+              GM_setValue(FLOATING_COLLAPSED_GM_KEY, collapsed);
+              return;
+          }
+      }
+      catch { }
+      try {
+          window.localStorage?.setItem(FLOATING_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+      }
+      catch { }
+  }
+  function bindCreateButtons(createButton, duplicateButton, cb, labels) {
+      createButton.addEventListener('click', async (e) => {
+          await cb(e);
+      });
+      duplicateButton.addEventListener('click', async (e) => {
+          if (duplicateButton.innerHTML !== labels.createWithCheck)
+              return;
+          duplicateButton.innerHTML = '查重中...';
+          try {
+              await cb(e, true);
+          }
+          catch (e) {
+              if (e === 'notmatched') {
+                  duplicateButton.innerHTML = '未查到条目';
+              }
+              console.error(e);
+          }
+          finally {
+              if (duplicateButton.innerHTML === '查重中...') {
+                  duplicateButton.innerHTML = labels.createWithCheck;
+              }
+          }
+      });
+  }
+  function bindExportButton(button, cb) {
+      button.addEventListener('click', async (e) => {
+          if (!showExportButtons || button.textContent !== EXPORT_LABEL)
+              return;
+          button.textContent = EXPORTING_LABEL;
+          try {
+              await cb(e);
+          }
+          catch (error) {
+              console.error(error);
+          }
+          finally {
+              button.textContent = EXPORT_LABEL;
+          }
+      });
   }
   /**
    * 插入控制的按钮
@@ -4873,28 +5410,7 @@
       $div.appendChild($s);
       $div.appendChild($search);
       $t.insertAdjacentElement('afterend', $div);
-      $s.addEventListener('click', async (e) => {
-          await cb(e);
-      });
-      $search.addEventListener('click', async (e) => {
-          if ($search.innerHTML !== labels.createWithCheck)
-              return;
-          $search.innerHTML = '查重中...';
-          try {
-              await cb(e, true);
-          }
-          catch (e) {
-              if (e === 'notmatched') {
-                  $search.innerHTML = '未查到条目';
-              }
-              console.error(e);
-          }
-          finally {
-              if ($search.innerHTML === '查重中...') {
-                  $search.innerHTML = labels.createWithCheck;
-              }
-          }
-      });
+      bindCreateButtons($s, $search, cb, labels);
       return $div;
   }
   /**
@@ -4908,23 +5424,277 @@
       const $s = document.createElement('span');
       $s.classList.add('e-wiki-new-subject', 'e-wiki-export-json');
       $s.textContent = EXPORT_LABEL;
-      syncExportButton($s);
+      registerExportButton($s);
       $container.appendChild($s);
-      $s.addEventListener('click', async (e) => {
-          if (!showExportButtons || $s.textContent !== EXPORT_LABEL)
-              return;
-          $s.textContent = EXPORTING_LABEL;
-          try {
-              await cb(e);
-          }
-          catch (error) {
-              console.error(error);
-          }
-          finally {
-              $s.textContent = EXPORT_LABEL;
-          }
-      });
+      bindExportButton($s, cb);
       return $s;
+  }
+  let sharedDock = null;
+  function ensureSharedFloatingDock() {
+      if (sharedDock) {
+          if (!sharedDock.host.isConnected && document.body) {
+              document.body.appendChild(sharedDock.host);
+          }
+          return sharedDock;
+      }
+      const host = document.createElement('div');
+      host.className = FLOATING_HOST_CLASS;
+      const shadow = host.attachShadow({ mode: 'open' });
+      const root = htmlToElement(`
+    <div class="e-bnwh-dock" role="region" aria-label="Bangumi 条目助手">
+      <div class="e-bnwh-dock-panel">
+        <div class="e-bnwh-dock-row e-bnwh-dock-row-primary">
+          <span class="e-bnwh-dock-brand" title="Bangumi 条目助手">
+            <span class="e-bnwh-dock-dot" aria-hidden="true"></span>
+            <span class="e-bnwh-dock-brand-text">Wiki</span>
+          </span>
+          <div class="e-bnwh-dock-actions"></div>
+          <span class="e-bnwh-dock-divider" aria-hidden="true"></span>
+          <button type="button" class="e-bnwh-dock-collapse" aria-label="收起条目助手" title="收起">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="e-bnwh-dock-row e-bnwh-dock-row-character" hidden></div>
+      </div>
+      <button type="button" class="e-bnwh-dock-pill" aria-label="展开条目助手" title="展开 Bangumi 条目助手" aria-expanded="false">
+        <span class="e-bnwh-dock-dot" aria-hidden="true"></span>
+        <span>Wiki</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+  `);
+      const styleEl = document.createElement('style');
+      styleEl.textContent = floatingControlsStyle;
+      shadow.append(styleEl, root);
+      const panel = root.querySelector('.e-bnwh-dock-panel');
+      const pill = root.querySelector('.e-bnwh-dock-pill');
+      const actionsEl = root.querySelector('.e-bnwh-dock-actions');
+      const dividerEl = root.querySelector('.e-bnwh-dock-divider');
+      const characterRowEl = root.querySelector('.e-bnwh-dock-row-character');
+      const collapseBtn = root.querySelector('.e-bnwh-dock-collapse');
+      let collapsed = readFloatingCollapsedState();
+      const applyCollapsed = (next) => {
+          collapsed = next;
+          panel.hidden = collapsed;
+          pill.hidden = !collapsed;
+          pill.setAttribute('aria-expanded', String(!collapsed));
+      };
+      applyCollapsed(collapsed);
+      const setCollapsed = (next) => {
+          applyCollapsed(next);
+          writeFloatingCollapsedState(next);
+      };
+      collapseBtn.addEventListener('click', () => setCollapsed(true));
+      pill.addEventListener('click', () => setCollapsed(false));
+      const controller = {
+          host,
+          actionsEl,
+          dividerEl,
+          characterRowEl,
+          panel,
+          pill,
+          primarySlot: null,
+          characterSlot: null,
+          isCollapsed: () => collapsed,
+          setCollapsed,
+          syncLayout() {
+              const primaryVisible = Boolean(controller.primarySlot?.visible);
+              const characterVisible = Boolean(controller.characterSlot?.visible);
+              actionsEl.hidden = !primaryVisible;
+              dividerEl.hidden = !primaryVisible;
+              characterRowEl.hidden = !characterVisible;
+              host.hidden = !(primaryVisible || characterVisible);
+          },
+          destroyIfEmpty() {
+              if (!controller.primarySlot && !controller.characterSlot) {
+                  controller.destroyForce();
+              }
+              else {
+                  controller.syncLayout();
+              }
+          },
+          destroyForce() {
+              if (controller.primarySlot?.exportBtn) {
+                  trackedExportButtons.delete(controller.primarySlot.exportBtn);
+              }
+              if (controller.characterSlot?.exportBtn) {
+                  trackedExportButtons.delete(controller.characterSlot.exportBtn);
+              }
+              controller.primarySlot = null;
+              controller.characterSlot = null;
+              host.remove();
+              if (sharedDock === controller) {
+                  sharedDock = null;
+              }
+          },
+      };
+      document.body.appendChild(host);
+      sharedDock = controller;
+      return controller;
+  }
+  /**
+   * 在 document.body 右下角挂载脱离站点框架 DOM 的可收起悬浮操作条（页面级单例 Shadow DOM）
+   */
+  function mountFloatingControlDock(options) {
+      const labels = options.labels ?? DEFAULT_CONTROL_LABELS;
+      const controller = ensureSharedFloatingDock();
+      if (controller.primarySlot?.exportBtn) {
+          trackedExportButtons.delete(controller.primarySlot.exportBtn);
+      }
+      controller.host.dataset.bnwhSite = options.siteKey;
+      controller.actionsEl.replaceChildren();
+      const createBtn = document.createElement('button');
+      createBtn.type = 'button';
+      createBtn.className = 'e-bnwh-dock-btn e-bnwh-dock-btn-primary e-wiki-new-subject';
+      createBtn.textContent = labels.create;
+      const duplicateBtn = document.createElement('button');
+      duplicateBtn.type = 'button';
+      duplicateBtn.className = 'e-bnwh-dock-btn e-wiki-new-subject';
+      duplicateBtn.textContent = labels.createWithCheck;
+      controller.actionsEl.append(createBtn, duplicateBtn);
+      bindCreateButtons(createBtn, duplicateBtn, options.onCreate, labels);
+      let exportBtn;
+      if (options.onExport) {
+          exportBtn = document.createElement('button');
+          exportBtn.type = 'button';
+          exportBtn.className =
+              'e-bnwh-dock-btn e-bnwh-dock-btn-ghost e-wiki-new-subject e-wiki-export-json';
+          exportBtn.textContent = EXPORT_LABEL;
+          registerExportButton(exportBtn);
+          bindExportButton(exportBtn, options.onExport);
+          controller.actionsEl.appendChild(exportBtn);
+      }
+      const slot = {
+          key: options.siteKey,
+          visible: true,
+          exportBtn,
+      };
+      controller.primarySlot = slot;
+      controller.syncLayout();
+      return {
+          host: controller.host,
+          setVisible(visible) {
+              if (controller.primarySlot === slot) {
+                  slot.visible = visible;
+                  controller.syncLayout();
+              }
+          },
+          setCollapsed: controller.setCollapsed,
+          isCollapsed: controller.isCollapsed,
+          destroy() {
+              if (slot.exportBtn) {
+                  trackedExportButtons.delete(slot.exportBtn);
+              }
+              if (controller.primarySlot === slot) {
+                  controller.primarySlot = null;
+                  controller.actionsEl.replaceChildren();
+                  controller.destroyIfEmpty();
+              }
+          },
+      };
+  }
+  /**
+   * 在页面级单例悬浮操作条中挂载角色选择与定位二级行
+   */
+  function mountFloatingCharacterSection(options) {
+      const controller = ensureSharedFloatingDock();
+      if (controller.characterSlot?.exportBtn) {
+          trackedExportButtons.delete(controller.characterSlot.exportBtn);
+      }
+      if (!controller.host.dataset.bnwhSite) {
+          controller.host.dataset.bnwhSite = options.siteKey;
+      }
+      controller.characterRowEl.replaceChildren();
+      const labelEl = document.createElement('span');
+      labelEl.className = 'e-bnwh-dock-section-label';
+      labelEl.textContent = '角色';
+      const selectEl = document.createElement('select');
+      selectEl.className = 'e-bnwh-dock-select e-bnwh-select';
+      selectEl.setAttribute('aria-label', '选择角色');
+      options.items.forEach((item, index) => {
+          const opt = document.createElement('option');
+          opt.value = String(index);
+          opt.textContent = item.label;
+          selectEl.appendChild(opt);
+      });
+      const getSelectedIndex = () => {
+          const parsed = Number(selectEl.value);
+          return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+      };
+      controller.characterRowEl.append(labelEl, selectEl);
+      if (options.onLocate) {
+          selectEl.addEventListener('change', () => {
+              options.onLocate(getSelectedIndex());
+          });
+          const locateBtn = htmlToElement(`
+      <button type="button" class="e-bnwh-dock-icon-btn e-bnwh-dock-locate" aria-label="定位到当前角色" title="定位到当前角色">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="8" cy="8" r="1.4" fill="currentColor"/>
+          <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    `);
+          locateBtn.addEventListener('click', () => {
+              options.onLocate(getSelectedIndex());
+          });
+          controller.characterRowEl.appendChild(locateBtn);
+      }
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'e-bnwh-dock-btn e-bnwh-dock-btn-primary e-wiki-new-character';
+      addBtn.textContent = '添加角色';
+      addBtn.addEventListener('click', async () => {
+          await options.onAdd(getSelectedIndex());
+      });
+      controller.characterRowEl.appendChild(addBtn);
+      let exportBtn;
+      if (options.onExport) {
+          exportBtn = document.createElement('button');
+          exportBtn.type = 'button';
+          exportBtn.className =
+              'e-bnwh-dock-btn e-bnwh-dock-btn-ghost e-wiki-new-character e-wiki-export-json';
+          exportBtn.textContent = EXPORT_LABEL;
+          registerExportButton(exportBtn);
+          bindExportButton(exportBtn, async () => {
+              await options.onExport(getSelectedIndex());
+          });
+          controller.characterRowEl.appendChild(exportBtn);
+      }
+      const slot = {
+          key: options.siteKey,
+          visible: options.items.length > 0,
+          exportBtn,
+          select: selectEl,
+      };
+      controller.characterSlot = slot;
+      controller.syncLayout();
+      return {
+          host: controller.host,
+          getSelectedIndex,
+          setVisible(visible) {
+              if (controller.characterSlot === slot) {
+                  slot.visible = visible;
+                  controller.syncLayout();
+              }
+          },
+          setCollapsed: controller.setCollapsed,
+          isCollapsed: controller.isCollapsed,
+          destroy() {
+              if (slot.exportBtn) {
+                  trackedExportButtons.delete(slot.exportBtn);
+              }
+              if (controller.characterSlot === slot) {
+                  controller.characterSlot = null;
+                  controller.characterRowEl.replaceChildren();
+                  controller.destroyIfEmpty();
+              }
+          },
+      };
   }
   /**
    * 插入新建角色控制的按钮
@@ -7063,13 +7833,7 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
   }
 
   // This file is generated by bin/sync-version.js.
-  const APP_VERSION = '0.7.4';
-
-  const platformSans = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto';
-  const simplifiedChinese = '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"';
-  const UI_FONT_STACK = `${platformSans}, ${simplifiedChinese}, system-ui, sans-serif`;
-  const JAPANESE_FONT_STACK = `${platformSans}, "Hiragino Sans", "Yu Gothic UI", Meiryo, "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif`;
-  const MONOSPACE_FONT_STACK = `"Cascadia Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", ${simplifiedChinese}, ui-monospace, monospace`;
+  const APP_VERSION = '0.7.5';
 
   // Kept inline in the dialog's shadow root for both browser builds.
   const debugDialogStyle = `
@@ -8031,7 +8795,11 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
           infos,
       };
   }
+  const activeSubjectMounts = new Map();
+  const SPA_SYNC_DELAY_MS = 150;
   async function initSourceSubject(siteConfig, runtime) {
+      activeSubjectMounts.get(siteConfig.key)?.();
+      activeSubjectMounts.delete(siteConfig.key);
       const debugSource = {
           id: `subject:${siteConfig.key}`,
           label: `条目 · ${siteConfig.description}`,
@@ -8043,31 +8811,142 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
           }),
       };
       registerPageDebugFallback(debugSource, siteConfig);
-      const $page = findElement(siteConfig.pageSelectors);
-      if (!$page)
-          return;
-      const $title = findElement(siteConfig.controlSelector);
-      if (!$title)
-          return;
-      const normalizedHookRes = normalizeHookResult(await getSubjectHooks(siteConfig, 'beforeCreate')());
-      if (!normalizedHookRes)
-          return;
-      const { payload } = normalizedHookRes;
-      console.info(siteConfig.description, ' content script init');
-      const $controls = insertControlBtn($title, async (_e, shouldCheckDup) => {
-          const wikiData = await collectSubjectData(siteConfig, runtime);
-          await runtime.submitSubjectCreation({
-              siteConfig,
-              wikiData,
-              queryInfo: getQueryInfo(wikiData.infos),
-              payload,
-              shouldCheckDup: !!shouldCheckDup,
+      const useFloating = shouldUseFloatingControls(siteConfig.controlMount);
+      if (!useFloating) {
+          const $page = findElement(siteConfig.pageSelectors);
+          if (!$page)
+              return;
+          const $title = findElement(siteConfig.controlSelector);
+          if (!$title)
+              return;
+          const normalizedHookRes = normalizeHookResult(await getSubjectHooks(siteConfig, 'beforeCreate')());
+          if (!normalizedHookRes)
+              return;
+          const { payload } = normalizedHookRes;
+          console.info(siteConfig.description, ' content script init');
+          const $controls = insertControlBtn($title, async (_e, shouldCheckDup) => {
+              const wikiData = await collectSubjectData(siteConfig, runtime);
+              await runtime.submitSubjectCreation({
+                  siteConfig,
+                  wikiData,
+                  queryInfo: getQueryInfo(wikiData.infos),
+                  payload,
+                  shouldCheckDup: !!shouldCheckDup,
+              });
           });
-      });
-      if (!$controls)
+          if (!$controls)
+              return;
+          registerDebugSource(debugSource);
+          appendExportBtn($controls, () => openDebugSource(debugSource));
           return;
-      registerDebugSource(debugSource);
-      appendExportBtn($controls, () => openDebugSource(debugSource));
+      }
+      let payload = null;
+      let beforeCreateRejected = false;
+      let dock;
+      let debugRegistered = false;
+      let syncingPromise = null;
+      let disposed = false;
+      const isTargetPageMatched = () => Boolean(findElement(siteConfig.pageSelectors) &&
+          findElement(siteConfig.controlSelector));
+      const runSyncFloating = async () => {
+          if (disposed)
+              return;
+          if (!isTargetPageMatched()) {
+              dock?.setVisible(false);
+              return;
+          }
+          if (dock) {
+              if (!dock.host.isConnected && document.body) {
+                  document.body.appendChild(dock.host);
+              }
+              dock.setVisible(true);
+              return;
+          }
+          if (beforeCreateRejected)
+              return;
+          if (payload === null) {
+              const normalizedHookRes = normalizeHookResult(await getSubjectHooks(siteConfig, 'beforeCreate')());
+              if (!normalizedHookRes) {
+                  beforeCreateRejected = true;
+                  return;
+              }
+              payload = normalizedHookRes.payload;
+          }
+          if (disposed || !isTargetPageMatched() || !document.body)
+              return;
+          const activePayload = payload;
+          console.info(siteConfig.description, ' content script init (floating)');
+          dock = mountFloatingControlDock({
+              siteKey: siteConfig.key,
+              onCreate: async (_e, shouldCheckDup) => {
+                  const wikiData = await collectSubjectData(siteConfig, runtime);
+                  await runtime.submitSubjectCreation({
+                      siteConfig,
+                      wikiData,
+                      queryInfo: getQueryInfo(wikiData.infos),
+                      payload: activePayload,
+                      shouldCheckDup: !!shouldCheckDup,
+                  });
+              },
+              onExport: () => openDebugSource(debugSource),
+          });
+          if (!debugRegistered) {
+              registerDebugSource(debugSource);
+              debugRegistered = true;
+          }
+      };
+      const syncFloatingDock = () => {
+          if (!syncingPromise) {
+              syncingPromise = runSyncFloating().finally(() => {
+                  syncingPromise = null;
+              });
+          }
+          return syncingPromise;
+      };
+      await syncFloatingDock();
+      if (typeof MutationObserver !== 'undefined' && document.body) {
+          let scheduledTimer;
+          const scheduleSync = () => {
+              if (disposed || beforeCreateRejected)
+                  return;
+              if (scheduledTimer !== undefined)
+                  return;
+              scheduledTimer = setTimeout(() => {
+                  scheduledTimer = undefined;
+                  if (!disposed) {
+                      void syncFloatingDock();
+                  }
+              }, SPA_SYNC_DELAY_MS);
+          };
+          const observer = new MutationObserver((mutations) => {
+              if (dock &&
+                  mutations.every((m) => m.target === dock.host || dock.host.contains(m.target))) {
+                  return;
+              }
+              scheduleSync();
+          });
+          observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+          });
+          window.addEventListener('popstate', scheduleSync);
+          activeSubjectMounts.set(siteConfig.key, () => {
+              disposed = true;
+              observer.disconnect();
+              window.removeEventListener('popstate', scheduleSync);
+              if (scheduledTimer !== undefined) {
+                  clearTimeout(scheduledTimer);
+                  scheduledTimer = undefined;
+              }
+              dock?.destroy();
+          });
+      }
+      else {
+          activeSubjectMounts.set(siteConfig.key, () => {
+              disposed = true;
+              dock?.destroy();
+          });
+      }
   }
 
   // ═══════════════════════════════════════════════════════
@@ -9454,6 +10333,7 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
   const FALLBACK_TO_PERSON_WORKS = SCRIPT_PREFIX + 'fallback_to_person_works';
   const FALLBACK_TO_WEB_SEARCH = SCRIPT_PREFIX + 'fallback_to_web_search';
   const SHOW_EXPORT_BUTTONS = SCRIPT_PREFIX + 'show_export_buttons';
+  const USE_FLOATING_CONTROLS = SCRIPT_PREFIX + 'use_floating_controls';
 
   const userScriptDraftStore = {
       async saveSubjectDraft(wikiData) {
@@ -11454,7 +12334,25 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
           data: charaData,
       });
   }
+  const activeCharacterMounts = new Map();
+  async function resolveCharacterName(characterModel, $target, index) {
+      const nameConfig = characterModel.itemList.find((item) => item.category == 'crt_name');
+      const infos = await getCharaData({
+          ...characterModel,
+          itemList: nameConfig ? [nameConfig] : [],
+      }, createWikiExtractContext($target));
+      const name = getStringValue(infos.find((item) => item.category === 'crt_name')?.value).trim();
+      return name || `角色 ${index + 1}`;
+  }
+  function scrollToCharacterElement($target) {
+      if (!$target.isConnected)
+          return;
+      const $scrollEl = $target.closest('tr') ?? $target;
+      $scrollEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }
   async function initCharacterModel(siteConfig, runtime, characterModel) {
+      activeCharacterMounts.get(characterModel.key)?.();
+      activeCharacterMounts.delete(characterModel.key);
       const presenceSelector = characterModel.presenceSelector;
       if (presenceSelector && !findElement(presenceSelector))
           return;
@@ -11467,6 +12365,40 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
       if (!itemArr.length)
           return;
       const extractCharacter = ($target, reportSelectorCheck) => getCharaData(characterModel, { root: $target, reportSelectorCheck });
+      if (shouldUseFloatingControls(siteConfig.controlMount)) {
+          const names = await Promise.all(itemArr.map(($target, index) => resolveCharacterName(characterModel, $target, index)));
+          let section;
+          const debugSource = {
+              id: `character:${characterModel.key}:selected`,
+              label: `角色（当前选择）· ${characterModel.description}`,
+              collect: async (report) => {
+                  const $target = itemArr[section.getSelectedIndex()];
+                  if (!$target)
+                      throw new Error('没有找到当前选择的角色。');
+                  return buildCharacterPayload(siteConfig, runtime, await extractCharacter($target, report));
+              },
+          };
+          section = mountFloatingCharacterSection({
+              siteKey: siteConfig.key,
+              items: names.map((label) => ({ label })),
+              onLocate: (index) => {
+                  const $target = itemArr[index];
+                  if ($target) {
+                      scrollToCharacterElement($target);
+                  }
+              },
+              onAdd: async (index) => {
+                  const $target = itemArr[index];
+                  if ($target) {
+                      await submitCharacter(siteConfig, runtime, await extractCharacter($target));
+                  }
+              },
+              onExport: async () => openDebugSource(debugSource),
+          });
+          registerDebugSource(debugSource);
+          activeCharacterMounts.set(characterModel.key, () => section.destroy());
+          return;
+      }
       if ((characterModel.controlMode ?? 'select') === 'inline') {
           itemArr.forEach(($target, index) => {
               const $controls = insertControlBtnChara($target, async () => {
@@ -11590,7 +12522,10 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
       console.info('person info list: ', infos);
       return { infos };
   }
+  const activePersonMounts = new Map();
   async function initSourcePerson(model, runtime) {
+      activePersonMounts.get(model.key)?.();
+      activePersonMounts.delete(model.key);
       const debugSource = {
           id: `person:${model.key}`,
           label: `人物 · ${model.description}`,
@@ -11611,8 +12546,7 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
       const canCreate = await getPersonHooks(model, 'beforeCreate')();
       if (!canCreate)
           return;
-      console.info(model.description, ' person content script init');
-      const $controls = insertControlBtn($control, async (_e, shouldCheckDup) => {
+      const handleCreate = async (_e, shouldCheckDup) => {
           const personData = await collectPersonData(model, runtime);
           await runtime.submitPersonCreation({
               siteConfig: model,
@@ -11620,7 +12554,21 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
               queryInfo: { name: getPersonName(personData.infos) },
               shouldCheckDup: !!shouldCheckDup,
           });
-      }, PERSON_BUTTON_LABELS);
+      };
+      if (shouldUseFloatingControls()) {
+          console.info(model.description, ' person content script init (floating)');
+          const dock = mountFloatingControlDock({
+              siteKey: model.key,
+              labels: PERSON_BUTTON_LABELS,
+              onCreate: handleCreate,
+              onExport: () => openDebugSource(debugSource),
+          });
+          registerDebugSource(debugSource);
+          activePersonMounts.set(model.key, () => dock.destroy());
+          return;
+      }
+      console.info(model.description, ' person content script init');
+      const $controls = insertControlBtn($control, handleCreate, PERSON_BUTTON_LABELS);
       if (!$controls)
           return;
       registerDebugSource(debugSource);
@@ -11667,6 +12615,7 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
       const fallbackToPersonWorks = GM_getValue(FALLBACK_TO_PERSON_WORKS) === true;
       const fallbackToWebSearch = GM_getValue(FALLBACK_TO_WEB_SEARCH) || false;
       const showExportButtons = GM_getValue(SHOW_EXPORT_BUTTONS) === true;
+      const useFloatingControls = GM_getValue(USE_FLOATING_CONTROLS) === true;
       const hasAccessToken = Boolean(GM_getValue(BGM_ACCESS_TOKEN));
       const editTokenHere = canEditToken();
       const tokenSettingsHost = BANGUMI_DOMAINS.find((domain) => domain === currentDomain) ?? 'bgm.tv';
@@ -11953,6 +12902,13 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
         </span>
         <input class="e-bnwh-config-switch" type="checkbox" id="e-bnwh-show-export"${showExportButtons ? ' checked' : ''}>
       </label>
+      <label class="e-bnwh-config-row" for="e-bnwh-floating-controls">
+        <span class="e-bnwh-config-row-text">
+          <span class="e-bnwh-config-row-title">全站使用右下角悬浮操作条</span>
+          <span class="e-bnwh-config-row-desc">开启后所有来源页在右下角显示可收起操作条，刷新页面后生效</span>
+        </span>
+        <input class="e-bnwh-config-switch" type="checkbox" id="e-bnwh-floating-controls"${useFloatingControls ? ' checked' : ''}>
+      </label>
     </div>
     <div class="e-bnwh-config-footer">
       <p class="e-bnwh-config-status e-bnwh-config-general-status" role="status"></p>
@@ -12008,6 +12964,13 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
           GM_setValue(SHOW_EXPORT_BUTTONS, checked);
           setExportButtonsVisible(checked);
           setStatus(`数据调试按钮已${checked ? '显示' : '隐藏'}。`);
+      });
+      $dialog
+          .querySelector('#e-bnwh-floating-controls')
+          .addEventListener('change', (event) => {
+          const checked = event.currentTarget.checked;
+          GM_setValue(USE_FLOATING_CONTROLS, checked);
+          setStatus(`全站右下角悬浮操作条已${checked ? '开启' : '关闭'}，刷新页面后生效。`);
       });
       const refreshTokenState = () => {
           $dialog.querySelector('.e-bnwh-config-token-state').textContent =
@@ -12105,6 +13068,7 @@ ${names.map((n) => `<option value="${n}">${n}</option>`)}
       const modelArr = findModelByHost(host);
       const personModels = findPersonModels(host, window.location.href);
       if (modelArr.length || personModels.length) {
+          setPreferFloatingControls(GM_getValue(USE_FLOATING_CONTROLS) === true);
           const syncExportButtons = () => setExportButtonsVisible(GM_getValue(SHOW_EXPORT_BUTTONS) === true);
           syncExportButtons();
           window.addEventListener('focus', syncExportButtons);
