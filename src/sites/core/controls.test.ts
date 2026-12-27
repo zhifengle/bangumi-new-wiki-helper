@@ -5,6 +5,7 @@ import {
   appendExportBtn,
   insertControlBtn,
   insertControlBtnChara,
+  mountFloatingControlDock,
   setExportButtonsVisible,
 } from './controls';
 
@@ -14,10 +15,23 @@ async function flushAsyncEvents() {
 }
 
 describe('core controls helpers', () => {
+  const globalAny = globalThis as Record<string, unknown>;
+  const gmStore = new Map<string, unknown>();
+
   beforeEach(() => {
     document.body.innerHTML = '<div id="anchor"></div>';
+    gmStore.clear();
+    globalAny.GM_getValue = vi.fn((key: string) => gmStore.get(key));
+    globalAny.GM_setValue = vi.fn((key: string, value: unknown) => {
+      gmStore.set(key, value);
+    });
     setExportButtonsVisible(false);
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    delete globalAny.GM_getValue;
+    delete globalAny.GM_setValue;
   });
 
   test('insertControlBtn wires subject creation and duplicate-check buttons', async () => {
@@ -188,5 +202,86 @@ describe('core controls helpers', () => {
     expect(exportButton.textContent).toBe('调试数据');
     expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  test('mountFloatingControlDock renders expanded by default under body and wires actions', async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const onExport = vi.fn().mockResolvedValue(undefined);
+    const dock = mountFloatingControlDock({
+      siteKey: 'dlsite_game',
+      onCreate,
+      onExport,
+    });
+
+    try {
+      expect(dock.host.parentElement).toBe(document.body);
+      expect(dock.isCollapsed()).toBe(false);
+      const shadow = dock.host.shadowRoot!;
+      const panel = shadow.querySelector<HTMLElement>('.e-bnwh-dock-panel')!;
+      const pill = shadow.querySelector<HTMLElement>('.e-bnwh-dock-pill')!;
+      expect(panel.hidden).toBe(false);
+      expect(pill.hidden).toBe(true);
+
+      const buttons = shadow.querySelectorAll<HTMLButtonElement>(
+        '.e-bnwh-dock-actions .e-wiki-new-subject'
+      );
+      expect(buttons).toHaveLength(3);
+      buttons[0].click();
+      await flushAsyncEvents();
+      buttons[1].click();
+      await flushAsyncEvents();
+      expect(onCreate).toHaveBeenNthCalledWith(1, expect.any(MouseEvent));
+      expect(onCreate).toHaveBeenNthCalledWith(2, expect.any(MouseEvent), true);
+
+      const exportBtn = shadow.querySelector<HTMLButtonElement>('.e-wiki-export-json')!;
+      expect(exportBtn.hidden).toBe(true);
+      setExportButtonsVisible(true);
+      expect(exportBtn.hidden).toBe(false);
+      exportBtn.click();
+      await flushAsyncEvents();
+      expect(onExport).toHaveBeenCalledTimes(1);
+      setExportButtonsVisible(false);
+      expect(exportBtn.hidden).toBe(true);
+    } finally {
+      dock.destroy();
+    }
+  });
+
+  test('mountFloatingControlDock persists collapsed state and handles notmatched guard', async () => {
+    const onCreate = vi.fn().mockRejectedValue('notmatched');
+    const firstDock = mountFloatingControlDock({
+      siteKey: 'dlsite_game',
+      onCreate,
+    });
+
+    const firstShadow = firstDock.host.shadowRoot!;
+    const duplicateBtn = firstShadow.querySelectorAll<HTMLButtonElement>(
+      '.e-bnwh-dock-actions .e-wiki-new-subject'
+    )[1];
+    duplicateBtn.click();
+    await flushAsyncEvents();
+    expect(duplicateBtn.innerHTML).toBe('未查到条目');
+
+    firstShadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-collapse')!.click();
+    expect(firstDock.isCollapsed()).toBe(true);
+    expect(firstShadow.querySelector<HTMLElement>('.e-bnwh-dock-panel')!.hidden).toBe(true);
+    expect(firstShadow.querySelector<HTMLElement>('.e-bnwh-dock-pill')!.hidden).toBe(false);
+    firstDock.destroy();
+
+    const secondDock = mountFloatingControlDock({
+      siteKey: 'dlsite_game',
+      onCreate: vi.fn().mockResolvedValue(undefined),
+    });
+    try {
+      expect(secondDock.isCollapsed()).toBe(true);
+      const secondShadow = secondDock.host.shadowRoot!;
+      const pill = secondShadow.querySelector<HTMLButtonElement>('.e-bnwh-dock-pill')!;
+      expect(pill.hidden).toBe(false);
+      pill.click();
+      expect(secondDock.isCollapsed()).toBe(false);
+      expect(secondShadow.querySelector<HTMLElement>('.e-bnwh-dock-panel')!.hidden).toBe(false);
+    } finally {
+      secondDock.destroy();
+    }
   });
 });

@@ -130,6 +130,8 @@ export interface SubjectSourceDefinition
   pageSelectors: SelectorInput;
   // 插入控制按钮位置的元素选择器
   controlSelector: SelectorInput;
+  // 控件挂载模式：'inline' 插入在 controlSelector 后方（默认）；'floating' 挂载在 body 右下角悬浮条（脱离 Nuxt/Vue 等框架 DOM，零位移零水合冲突）
+  controlMount?: 'inline' | 'floating';
   type: SubjectTypeId;
   subType?: number;
 }

@@ -1,12 +1,57 @@
 import { getStringValue, SingleInfo } from '../../interface/subjectInfo';
-import { CharacterSourceDefinition } from '../../interface/wiki';
+import {
+  CharacterSourceDefinition,
+  SubjectSourceDefinition,
+} from '../../interface/wiki';
 import { getImageDataByURL } from '../../utils/dealImage';
 import { dealDate } from '../../utils/utils';
+import type { WikiExtractRoot } from '../core/context';
 import { CharacterTools, SubjectTools } from '../catalogTypes';
+import { dlsiteCreatorFieldKeywords } from './subject';
+
+function normalizeDlsiteUrl(rawUrl: string): string {
+  const url = rawUrl.startsWith('/') ? location.origin + rawUrl : rawUrl;
+  return url.replace(/^http:\/\/((?:www\.)?dlsite\.com\/)/i, 'https://$1');
+}
+
+function extractModernCreatorLinks(
+  infoName: string,
+  queryRoot: ParentNode
+): string | undefined {
+  const keywords = dlsiteCreatorFieldKeywords[infoName];
+  if (!keywords?.length) return undefined;
+  const outline = queryRoot.querySelector('.c-productInfoPc__list--outline');
+  if (!outline) return undefined;
+  const keys = Array.from(outline.querySelectorAll('dt.c-productInfo__key'));
+  const targetKey = keys.find((dt) => {
+    const label = dt.textContent?.trim() || '';
+    return keywords.some((kw) => label.toLowerCase().includes(kw.toLowerCase()));
+  });
+  const valueEl = targetKey?.nextElementSibling;
+  if (!valueEl) return undefined;
+  const anchors = Array.from(valueEl.querySelectorAll('a'));
+  if (anchors.length < 2) return undefined;
+  const hasNonSeparatorText = Array.from(valueEl.childNodes).some((node) => {
+    if (node.nodeType !== Node.TEXT_NODE) return false;
+    const text = (node.textContent || '').replace(/[\s/／,、]+/g, '');
+    return text.length > 0;
+  });
+  if (hasNonSeparatorText) return undefined;
+  const names = anchors
+    .map((a) => a.textContent?.trim() || '')
+    .filter(Boolean);
+  return names.length >= 2 ? names.join(', ') : undefined;
+}
 
 export const dlsiteTools: SubjectTools = {
   hooks: {
-    async afterGetWikiData(infos: SingleInfo[]) {
+    async afterGetWikiData(
+      infos: SingleInfo[],
+      _model?: SubjectSourceDefinition,
+      root?: WikiExtractRoot
+    ) {
+      const queryRoot: ParentNode =
+        root && 'querySelector' in root ? root : document;
       const res: SingleInfo[] = [];
       for (const info of infos) {
         let val = info.value;
@@ -16,15 +61,18 @@ export const dlsiteTools: SubjectTools = {
           !/http/.test(stringValue) &&
           ['原画', '剧本', '音乐', '游戏类型', '声优', '作者'].includes(info.name)
         ) {
-          const v = stringValue.split('/');
-          if (v && v.length > 1) {
-            val = v.map((s: string) => s.trim()).join(', ');
+          const modernLinks = extractModernCreatorLinks(info.name, queryRoot);
+          if (modernLinks) {
+            val = modernLinks;
+          } else {
+            const v = stringValue.split('/');
+            if (v && v.length > 1) {
+              val = v.map((s: string) => s.trim()).join(', ');
+            }
           }
         }
         if (info.name === 'website' && stringValue) {
-          const url = stringValue.startsWith('/')
-            ? location.origin + stringValue
-            : stringValue;
+          const url = normalizeDlsiteUrl(stringValue);
           res.push({
             ...info,
             name: '链接',
@@ -44,14 +92,14 @@ export const dlsiteTools: SubjectTools = {
       ) {
         res.push({
           name: '链接',
-          value: `DLsite|${location.origin + location.pathname}`,
+          value: `DLsite|${normalizeDlsiteUrl(location.origin + location.pathname)}`,
           category: 'listItem',
         });
       }
       const cover = infos.find((obj) => obj.name === 'cover');
       if (!cover) {
         let url = (
-          document.querySelector('meta[property="og:image"]') as HTMLMetaElement
+          queryRoot.querySelector('meta[property="og:image"]') as HTMLMetaElement
         )?.content;
         if (url) {
           let dataUrl = url;

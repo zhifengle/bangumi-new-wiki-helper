@@ -15,13 +15,26 @@ export const adultComicSubject: SubjectSourceDefinition = {
       selector:
         '#pankuz > ol > li:nth-child(1) > a[href*="adultcomic.dbsearch.net"]',
     },
+    {
+      selector:
+        'nav.breadcrumb ol > li:first-child > a[href*="adultcomic.dbsearch.net"]',
+    },
+    {
+      selector: 'section#book-information',
+    },
   ],
   controlSelector: [
     {
       selector: '#h2-icon-bk',
     },
     {
-      selector: 'h2-icon-wk',
+      selector: '#h2-icon-wk',
+    },
+    {
+      selector: 'article > h1.book-title',
+    },
+    {
+      selector: 'h1.book-title',
     },
   ],
   itemList: [],
@@ -31,6 +44,11 @@ const commonSelectors: Selector[] = [
   {
     selector: '#info-table > div.info-box > dl',
     subSelector: 'dt',
+    sibling: true,
+  },
+  {
+    selector: '#book-information .book-info table',
+    subSelector: 'th',
     sibling: true,
   },
 ];
@@ -45,9 +63,17 @@ const genSelectors = (keyWord: string | string[]) =>
 adultComicSubject.itemList.push(
   {
     name: '名称',
-    selector: {
-      selector: '#h2-icon-bk',
-    },
+    selector: [
+      {
+        selector: '#h2-icon-bk',
+      },
+      {
+        selector: 'article > h1.book-title',
+      },
+      {
+        selector: 'h1.book-title',
+      },
+    ],
     category: 'subject_title',
   },
   // 图片使用的懒加载. 在 hook 里面读取 data-src
@@ -59,6 +85,12 @@ adultComicSubject.itemList.push(
       },
       {
         selector: '#info-table > .img-box > img',
+      },
+      {
+        selector: '#book-information picture.book-image > img',
+      },
+      {
+        selector: '#book-information .book-image img',
       },
     ],
     category: 'cover',
@@ -93,13 +125,16 @@ adultComicSubject.itemList.push(
       {
         selector: '#info-table > div.info-box .author-list > li',
       },
-      ...genSelectors('漫画家'),
+      {
+        selector: '#book-information .book-info .author-icn li',
+      },
+      ...genSelectors(['漫画家', '著者']),
     ],
     category: 'creator',
   },
   {
     name: '价格',
-    selector: genSelectors('本体価格'),
+    selector: genSelectors(['本体価格', '価格']),
   },
   {
     name: '内容简介',
@@ -107,6 +142,12 @@ adultComicSubject.itemList.push(
       {
         selector: '#comment-clist > .iteminfo-box',
         subSelector: 'h4',
+        sibling: true,
+        keyWord: ['内容紹介'],
+      },
+      {
+        selector: 'article',
+        subSelector: 'section > h2',
         sibling: true,
         keyWord: ['内容紹介'],
       },
